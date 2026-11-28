@@ -25,7 +25,7 @@ revision. Nothing leaves the device, and no network resource is required.
 | Folder conflict rules | `src/filesync.js`, `src/app/book-sync.js` | `FileSync.plan`, `ProseBookSync.create` | Canonical text, Web Crypto fingerprints, IndexedDB, abstract native adapter |
 | Native book folders | `src/app/tauri-book-folder.js`, `src-tauri/src/native_books.rs` | `ProseNativeFolders.select`, narrow Tauri commands | Dialog authority, Linux-confined managed files, recovery journal, native watcher |
 | Browser book transfer | `src/book-archive.js` | `BookArchive.build`, `BookArchive.read` | Bounded explicit ZIP packages |
-| Book library and chapter editor | `src/app/book-library-ui.js`, `src/app/book-editor-ui.js` | File → Books | Archive import, `BookIndex.read`, Web Locks, exact chapter splices, and `ProsePersistence` |
+| Book library and chapter editor | `src/app/book-library-ui.js`, `src/app/book-editor-ui.js`, `src/app/book-binder-ui.js` | File → Books | Archive import, `BookIndex.read`, `BookChange.binder`, Web Locks, exact chapter splices, and `ProsePersistence` |
 | EPUB handoff | `src/prose-xhtml.js`, `src/epub-handoff.js`, copied archive modules | `EpubHandoff.build` | Parsed book and source files |
 | IndexedDB rules and adapter | `src/store-schema.js`, `src/book-recovery.js`, `src/store.js`, `src/app/book-persistence.js` | `StoreSchema`, `BookRecovery`, `Store`, `ProsePersistence` | IndexedDB and emergency storage |
 | Browser application | `src/app/*.js` | `main.js` on `DOMContentLoaded` | All pure modules and browser APIs |
@@ -267,6 +267,13 @@ after a failed check. The failure message has its own status region. Hints never
 
 Chapter typing shortcuts (D-038) use parser-checked note, boneyard, and scene-break plans and the same exact
 source splice, persistence, and undo path as emphasis.
+
+The Books binder (`P2-03`, D-040) calls `BookChange.binder` to list `book.txt`, ordered parts, chapters, parsed scenes,
+and unlisted `.md` files. Reordering parts or chapters delegates to `BookIndex.reorder`; moving scenes within or across
+chapters uses exact source-range splices in `BookChange.planSceneMove` and `BookChange.planSceneStep`, preserving
+untouched scenes, synopses, and line endings. `ProsePersistence.applyChange` commits every structural move as one
+recoverable multi-file IndexedDB intent (`prepareIntent`, `applyIntent`, `resolveIntent('finalize')`), and
+`BookChange.invert` provides exact byte-for-byte undo and redo.
 
 ### Native book-folder authority
 

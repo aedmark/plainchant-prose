@@ -45,6 +45,7 @@ globalThis.ProjectLink = require('../src/projectlink.js');
 globalThis.Splice = require('../src/splice.js');
 globalThis.BookIndex = require('../src/book-index.js');
 globalThis.Prose = require('../src/prose.js');
+globalThis.BookChange = require('../src/book-change.js');
 
 globalThis.withTestCover = function (files, path) {
     const next = Object.assign({}, files);
@@ -83,6 +84,7 @@ require('./filesync.test.js');
 require('./source-fixtures.test.js');
 require('./book-index.test.js');
 require('./prose.test.js');
+require('./book-change.test.js');
 require('./store-schema.test.js');
 require('./book-recovery.test.js');
 require('./codeshade.test.js');

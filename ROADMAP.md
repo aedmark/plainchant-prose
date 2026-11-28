@@ -107,8 +107,12 @@ Goal: make a 120,000-word book comfortable to navigate and edit while keeping so
   dark themes. Preview contains no non-printing note, boneyard, or synopsis text. Books shows it beside the editor
   on wide screens and below it on narrow screens. Chromium checks private marks, live edits, undo, reused blocks,
   footnote navigation, keyboard focus, layout, and theme contrast (D-034).
-- [ ] P2-03 Build the binder from `book.txt` and parsed scenes. Parts and chapters reorder through index splices;
+- [x] P2-03 Build the binder from `book.txt` and parsed scenes. Parts and chapters reorder through index splices;
   scenes reorder through source-range moves within or across chapter files, with one undoable transaction.
+  Evidence: `src/book-change.js`, `src/app/book-binder-ui.js`, `ProsePersistence.applyChange` in
+  `src/app/book-persistence.js`, `npm test` (273/273 including `test/book-change.test.js` and an expected stale-before
+  mutation failure), `npm run test:browser` (1/1 compatibility and 48/48 storage and app checks in Chromium 158), and
+  `CARGO_NET_OFFLINE=true npm run tauri:test` (18/18) (2026-11-28, D-040).
 - [ ] P2-04 Build the corkboard from scene synopses. Cards without a synopsis remain visible; drag and keyboard
   reordering share the binder transaction and announce the result to assistive technology.
 - [ ] P2-05 Implement find and replace across ordered chapter files. Preview matches are derived; replacements are

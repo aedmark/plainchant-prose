@@ -731,6 +731,68 @@ async function verifyFolderRecovery() {
     }
 }
 
+async function verifyBookBinder() {
+    await openBookLibrary('starter');
+    const waitIdle = async () => {
+        for (let i = 0; i < 60 && bookLibraryBusy; i++) await new Promise((r) => setTimeout(r, 25));
+        if (bookLibraryBusy) throw new Error('Book library stayed busy');
+    };
+    const origIndex = bookSourceFiles.get('book.txt').text;
+    const origCh1 = bookSourceFiles.get('01-the-empty-pier.md').text;
+    const origCh2 = bookSourceFiles.get('02-the-lantern.md').text;
+    const items = Array.from(bookBinderList.querySelectorAll('.book-binder-select')).map((el) => el.textContent);
+    if (!items.includes('Part: The Harbour') || !items.includes('The Empty Pier') ||
+        !items.includes('Mara finds a message where the ferry should be.') || !items.includes('The Lantern')) {
+        throw new Error('Binder did not render expected parts, chapters, and scenes: ' + JSON.stringify(items));
+    }
+
+    const ch1Down = bookBinderList.querySelector('[data-binder-kind="chapter"][data-path="01-the-empty-pier.md"] .book-binder-actions button:nth-child(2)');
+    ch1Down.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    const reordered = bookSourceFiles.get('book.txt').text;
+    if (reordered.indexOf('02-the-lantern.md') > reordered.indexOf('01-the-empty-pier.md')) {
+        throw new Error('Chapter move down did not reorder book.txt (status: ' + bookLibraryStatus.textContent + ')');
+    }
+    bookBinderUndoBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    if (bookSourceFiles.get('book.txt').text !== origIndex) throw new Error('Binder undo did not restore book.txt');
+
+    const scene2Down = bookBinderList.querySelector('[data-binder-kind="scene"][data-path="01-the-empty-pier.md"][data-scene-index="1"] .book-binder-actions button:nth-child(2)');
+    scene2Down.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    await new Promise((r) => setTimeout(r, 40));
+    if (!bookBinderStatus.textContent) throw new Error('Binder did not announce scene move');
+    if (Prose.parseChapter(bookSourceFiles.get('01-the-empty-pier.md').text, '01-the-empty-pier.md').scenes.length !== 1 ||
+        Prose.parseChapter(bookSourceFiles.get('02-the-lantern.md').text, '02-the-lantern.md').scenes.length !== 2) {
+        throw new Error('Cross-chapter scene move did not update both chapters');
+    }
+    if ((await Store.loadBookIntents(bookLibraryConnection, bookLibrarySelect.value)).length !== 0) {
+        throw new Error('Cross-chapter scene move left an unfinalized intent');
+    }
+    bookBinderUndoBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    if (bookSourceFiles.get('01-the-empty-pier.md').text !== origCh1 ||
+        bookSourceFiles.get('02-the-lantern.md').text !== origCh2) {
+        throw new Error('Cross-chapter scene move undo did not restore both chapters identically');
+    }
+
+    bookEditBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    bookChapterEditor.value += '\n* * *\n= Live scene\n\nLive text.\n';
+    bookChapterEditor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+    await new Promise((r) => setTimeout(r, 250));
+    const liveItems = Array.from(bookBinderList.querySelectorAll('.book-binder-scene .book-binder-select')).map((el) => el.textContent);
+    if (!liveItems.includes('Live scene')) throw new Error('Live chapter edit did not update binder scenes');
+    bookDoneBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+}
+
 async function main() {
     if (typeof csp !== 'string' || !csp) throw new Error('src-tauri/tauri.conf.json has no page CSP');
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'prose-store-browser-'));
@@ -1184,7 +1246,11 @@ async function main() {
         }
         console.log('  ok   book folders: first baseline requires reviewed agreement, exact freshness, clear recovery, and an empty link');
         console.log('  ok   book folders: interrupted writes can restore a verified before image or finish after saving the agreed baseline');
-        const total = checks.length + persistence.length + sync.length + transfer.length + 20;
+        const binderPage = await page(cdp, appUrl, appReady);
+        await evaluate(cdp, binderPage.session, '(' + verifyBookBinder.toString() + ')()');
+        await cdp.send('Target.closeTarget', { targetId: binderPage.targetId });
+        console.log('  ok   book binder: renders parts, chapters, scenes, reorders index and cross-chapter scenes, undoes identically, and follows live edits');
+        const total = checks.length + persistence.length + sync.length + transfer.length + 21;
         console.log('\n' + total + '/' + total + ' passed');
     } finally {
         clearTimeout(timer);

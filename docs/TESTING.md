@@ -93,7 +93,9 @@ newline-only equality, additions, missing files, confirmed-deletion decisions, u
 case and Unicode collision refusal, exact final preflight, archive byte preservation, and package limits. P1-07 adds
 structure rejection of the removed broad commands plus native path, symlink, alias, duplicate-owner, release,
 permission-loss, UTF-8, file-count, byte-limit, fingerprint, create, replace, delete, move, rollback, interruption, and
-watch-coalescing cases. Later Phase 1 suites must add coverage for:
+watch-coalescing cases. P2-03 adds pure `BookChange` binder derivation, part/chapter index-splice moves, within- and
+cross-chapter scene moves with CRLF/BOM preservation, straddling-mark and stale-before refusals, exact inversion, and
+pure-module boundary checks. Later Phase 1 suites must add coverage for:
 
 - multi-file transaction planning, interruption, rollback, and stale-before-image refusal;
 - packaged-window native dialog and watcher delivery, disk-full recovery, and real user-visible conflict cases;
@@ -129,7 +131,10 @@ The Books reading preview check (`P2-02`) uses native text input in Chromium and
 unchanged DOM blocks, HTML escaping, omitted private marks, scoped endnote focus, light and dark text and link
 contrast, wide and narrow layouts, and temporary hiding in focus mode. The desktop test also resizes the editor
 to phone width while colour hints and preview are active. A fresh page opens the saved starter preview from
-the service worker cache while the test server drops connections.
+the service worker cache while the test server drops connections. The Books binder check (`P2-03`) verifies parts,
+chapters, and scenes in Chromium, reorders chapters in `book.txt`, moves scenes across chapters through finalized
+multi-file intents, undoes both moves byte-for-byte identically, announces moves in the live region, and updates on
+live chapter edits.
 
 Later tests expand the command to cover binder and corkboard keyboard movement, find and replace, zoom,
 focus order, accessible names, and service-worker update across releases.

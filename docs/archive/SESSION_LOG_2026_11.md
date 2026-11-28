@@ -551,3 +551,15 @@ intact. Changing the lock name to vary by tab made the second-tab test fail. EPU
 
 **Next:** Verify Web Locks in a packaged Linux window, then continue with folder recovery, conflicts, and the
 writing UI work in `P2-01`. Native window behavior and IME input were outside this check.
+
+## Session 18: 2026-11-28: replace the inherited studio demo with a starter manuscript
+
+**Changed:** An empty books store opens the first chapter of *The Lantern at Low Tide*, with `book.txt` and two
+Markdown chapters in the normal working-copy store. Help and the legacy library reopen the same copy. Startup skips
+the exact old HTML demo and keeps its legacy record. Edited legacy projects still resume (D-027).
+
+**Verified:** `npm test` passed 262/262 with LibreOffice. `npm run test:browser` passed the compatibility check 1/1
+and storage and manuscript checks 37/37 in Chrome 158.0.8127.88. Browser checks cover concurrent first launches,
+the old demo, edited legacy source, and starter edits surviving reopening. Restoring the old demo in a temporary
+mutation triggered the startup regression test. EPUBCheck and Ace were unavailable. The packaged Tauri window was
+outside this browser startup check.

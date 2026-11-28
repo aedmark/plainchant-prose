@@ -685,6 +685,18 @@ copy as a separate ZIP.
 **Consequences:** Leaving a choice unresolved, or finding a filename collision or possible rename, keeps
 synchronization paused. Saving a separate ZIP uses a native save dialog with a new filename.
 
+## D-040 Binder structural moves commit as one undoable multi-file intent  (2026-11-28, status: accepted)
+
+**Decision:** `BookChange` derives the binder from `book.txt` and parsed chapter scenes, plans part and chapter
+reorders through `BookIndex.reorder`, and plans within- or cross-chapter scene moves through exact source-range
+splices. Structural moves flush pending chapter edits, verify exact before-images, and commit through one prepared,
+applied, and finalized IndexedDB intent in `ProsePersistence.applyChange`. Each move records an exact inverse plan so
+one undo or redo restores all affected files byte-for-byte.
+
+**Consequences:** Untouched scenes, metadata, line endings, and byte-order marks stay intact. Unclosed private marks,
+missing chapter titles, and marks straddling a scene break refuse scene movement rather than corrupting source.
+Cross-chapter moves and index reorders update the binder selection and announce the result for assistive technology.
+
 ## Held tensions
 
 ### T-001 Portable writing history and clean book folders  (2026-11-12, status: resolved by D-007)

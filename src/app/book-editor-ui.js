@@ -138,6 +138,7 @@ function writeBookChapter(file, next, selection) {
     if (bookChapterEditor.value !== value) bookChapterEditor.value = value;
     scheduleBookHints();
     scheduleBookPreview();
+    scheduleBookBinder();
     if (bookChapterEditor.selectionStart !== selection.start || bookChapterEditor.selectionEnd !== selection.end) {
         bookChapterEditor.setSelectionRange(selection.start, selection.end);
     }

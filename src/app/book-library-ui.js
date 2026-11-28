@@ -88,9 +88,11 @@ function showBookSnapshot(snapshot, selectedPath, firstChapter = false) {
     }
     if (bookSourceFiles.has(selectedPath)) bookSourceSelect.value = selectedPath;
     showBookSource();
+    renderBookBinder();
 }
 
 async function loadBookLibrarySelection(db, firstChapter = false) {
+    resetBookBinderHistory();
     const id = bookLibrarySelect.value;
     const snapshot = id ? await Store.loadBook(db, id) : null;
     showBookSnapshot(snapshot, null, firstChapter);
@@ -167,6 +169,7 @@ function updateBookLibraryControls() {
     bookSourceSelect.disabled = bookLibraryBusy || !bookSourceSelect.options.length;
     updateBookEditorControls();
     updateBookFolderControls();
+    updateBookBinderHistoryControls();
 }
 
 async function importBookZip(db, file) {
@@ -238,4 +241,5 @@ bookLibrarySelect.addEventListener('change', () => {
 bookSourceSelect.addEventListener('change', () => {
     showBookSource();
     updateBookLibraryControls();
+    renderBookBinder();
 });

@@ -328,7 +328,7 @@ test('structure: Plainchant Prose owns every application, storage, cache, packag
     assert.deepEqual([manifest.name, manifest.short_name, pkg.name, conf.productName, conf.identifier],
         ['Plainchant Prose', 'Prose', 'plainchant-prose', 'Plainchant Prose', 'io.plainchant.prose']);
     assert.includes(readRoot('src/store.js'), "'plainchant_prose'");
-    assert.includes(readRoot('sw.js'), "'plainchant-prose-v2'");
+    assert.includes(readRoot('sw.js'), "'plainchant-prose-v3'");
     assert.includes(readRoot('src/app/settings.js'), "'plainchant_prose_settings'");
     assert.includes(readRoot('src/app/persistence.js'), "'plainchant_prose_emergency'");
 });
@@ -364,7 +364,7 @@ function runServiceWorker(network) {
     const Sync = { resolve: lift, reject: (e) => settle(false, e), all: (list) => { const out = []; list.forEach((p, i) => lift(p).then((v) => { out[i] = v; })); return lift(out); } };
     const handlers = {}, opened = [], fetched = [], added = [];
     const origin = 'http://localhost:8081';
-    const store = { 'plainchant-prose-v1': {}, 'plainchant-prose-v2': { [origin + '/app.html']: 'cached app' }, 'plainchant-web-v1': { [origin + '/app.html']: 'web app', [origin + '/missing.js']: 'web file' }, 'other-app': {} };
+    const store = { 'plainchant-prose-v1': {}, 'plainchant-prose-v2': {}, 'plainchant-prose-v3': { [origin + '/app.html']: 'cached app' }, 'plainchant-web-v1': { [origin + '/app.html']: 'web app', [origin + '/missing.js']: 'web file' }, 'other-app': {} };
     const caches = {
         keys: () => Sync.resolve(Object.keys(store)),
         delete: (k) => { delete store[k]; return Sync.resolve(true); },
@@ -391,10 +391,10 @@ function runServiceWorker(network) {
 test('offline: the service worker touches only Prose\'s own caches, so an app on the same origin keeps its cache', () => {
     const sw = runServiceWorker((url) => { throw new Error('no network in this test: ' + url); });
     sw.handlers.activate({ waitUntil: () => {} });
-    assert.deepEqual(Object.keys(sw.store).sort(), ['other-app', 'plainchant-prose-v2', 'plainchant-web-v1'], 'only an old Prose cache is deleted');
+    assert.deepEqual(Object.keys(sw.store).sort(), ['other-app', 'plainchant-prose-v3', 'plainchant-web-v1'], 'only an old Prose cache is deleted');
     const offline = runServiceWorker(() => offline.Sync.reject(new Error('offline')));
     assert.equal(offline.get(offline.origin + '/missing.js').answer, 'network error', 'a miss offline is not answered from another app\'s cache');
-    assert.ok(offline.opened.every((k) => k === 'plainchant-prose-v2'), offline.opened.join());
+    assert.ok(offline.opened.every((k) => k === 'plainchant-prose-v3'), offline.opened.join());
 });
 
 test('offline: app files come from the network first and refresh the cache, so an update shows on the next load', () => {
@@ -404,10 +404,10 @@ test('offline: app files come from the network first and refresh the cache, so a
     assert.ok(r.intercepted);
     assert.equal(r.answer, fresh, 'online, the network answers even though a cached copy exists');
     assert.deepEqual(sw.fetched[0], [sw.origin + '/app.html?fresh=2#top', { cache: 'no-cache', credentials: 'same-origin' }], 'revalidated past the browser\'s HTTP cache');
-    assert.deepEqual(sw.store['plainchant-prose-v2'][sw.origin + '/app.html'], { ok: true, body: 'new app (copy)' }, 'the stored copy is refreshed, keyed without the query');
+    assert.deepEqual(sw.store['plainchant-prose-v3'][sw.origin + '/app.html'], { ok: true, body: 'new app (copy)' }, 'the stored copy is refreshed, keyed without the query');
     assert.equal(sw.store['plainchant-web-v1'][sw.origin + '/app.html'], 'web app', 'another app\'s cache is untouched');
     assert.equal(sw.get(sw.origin + '/missing.js').answer.status, 404, 'a 404 passes through');
-    assert.equal(sw.store['plainchant-prose-v2'][sw.origin + '/missing.js'], undefined);
+    assert.equal(sw.store['plainchant-prose-v3'][sw.origin + '/missing.js'], undefined);
     assert.equal(sw.get('https://fonts.example.org/a.woff2').intercepted, false, 'other origins are not handled');
     assert.equal(sw.get(sw.origin + '/app.html', 'POST').intercepted, false);
     const offline = runServiceWorker(() => offline.Sync.reject(new Error('offline')));
@@ -466,6 +466,8 @@ test('structure: Scribe-only publication surfaces and native boundaries stay rem
     assert.deepEqual(JSON.parse(readRoot('src-tauri/capabilities/default.json')).permissions, []);
     const main = readRoot('src-tauri/src/main.rs');
     ['single_instance', 'save_cover_file', 'epubcheck::', 'preview::', 'open_files::'].forEach((needle) => assert.excludes(main, needle));
+    assert.ok(listed.indexOf('book-binder-ui.js') > listed.indexOf('book-preview-ui.js'), 'book-binder-ui.js loads after book-preview-ui.js');
+    ['id="bookBinder"', 'id="bookBinderList"', 'id="bookBinderUndoBtn"', 'id="bookBinderRedoBtn"', 'id="bookBinderStatus"'].forEach((needle) => assert.includes(html, needle));
 });
 
 test('structure: the P0-06 harness targets the trimmed shell and exposes maintained browser and Rust commands', () => {

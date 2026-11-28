@@ -31,6 +31,18 @@
             <select id="bookLibrarySelect" disabled></select>
             <label for="bookSourceSelect">Source file</label>
             <select id="bookSourceSelect" disabled></select>
+            <section id="bookBinder" class="book-binder" aria-label="Book binder" hidden>
+                <div class="book-binder-header">
+                    <h2>Binder</h2>
+                    <div class="book-actions">
+                        <button type="button" class="book-button" id="bookBinderUndoBtn" disabled>Undo move</button>
+                        <button type="button" class="book-button" id="bookBinderRedoBtn" disabled>Redo move</button>
+                    </div>
+                </div>
+                <div id="bookBinderProblems" class="book-binder-problems" role="alert" hidden></div>
+                <ul id="bookBinderList" class="book-binder-list" aria-label="Parts, chapters, and scenes"></ul>
+                <p id="bookBinderStatus" class="sr-only" role="status" aria-live="polite"></p>
+            </section>
             <section id="bookFolderControls" class="book-folder-controls" aria-label="Book folder" hidden>
                 <p id="bookFolderStatus" role="status"></p>
                 <p id="bookFolderRecovery" role="status" hidden>Folder recovery is pending. Keep the recovery files in the folder.</p>
@@ -683,6 +695,7 @@
             <p>Open the starter book below or use <strong>Import book ZIP</strong> in Books. Each book has a <code>book.txt</code> index and plain Markdown chapters.</p>
             <p>Select a chapter and choose <strong>Edit chapter</strong>. Prose saves your changes locally as you write.</p>
             <p>Use <strong>Reading preview</strong> to read the formatted chapter or see it update while you edit.</p>
+            <p>Use the <strong>Binder</strong> to jump between parts, chapters, and scenes, or reorder them with undoable moves (<kbd>Alt+&uarr;</kbd> / <kbd>Alt+&darr;</kbd>).</p>
             <p>On desktop, use <strong>Set up sync</strong> when the working copy and selected folder agree.</p>
             <p>After relinking a desktop folder with a saved sync baseline, use <strong>Review relink</strong> to choose what to apply.</p>
             <p>If a desktop folder reports an interrupted write, use <strong>Review recovery</strong> to check the saved folder files.</p>
@@ -753,6 +766,7 @@
 <script src="src/book-index.js"></script>
 <script src="src/splice.js"></script>
 <script src="src/prose.js"></script>
+<script src="src/book-change.js"></script>
 <script src="src/imagelib.js"></script>
 <script src="src/hints.js"></script>
 <script src="src/projectlink.js"></script>
@@ -788,6 +802,7 @@
 <script src="src/app/book-editor-ui.js"></script>
 <script src="src/app/book-hints-ui.js"></script>
 <script src="src/app/book-preview-ui.js"></script>
+<script src="src/app/book-binder-ui.js"></script>
 <script src="src/app/book-folder-ui.js"></script>
 <script src="src/app/versions-ui.js"></script>
 <script src="src/app/settings.js"></script>

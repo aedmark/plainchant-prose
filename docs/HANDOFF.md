@@ -9,8 +9,8 @@ Security: [SECURITY.md](SECURITY.md). Changes: [CHANGELOG.md](CHANGELOG.md). His
 
 ## Current state
 
-_Last updated: 2026-11-28, session 27, on `master` tracking `origin/master`. P1-07 is complete at `0bd72be`.
-P2-01 and P2-02 are complete. P2-03 is next._
+_Last updated: 2026-11-28, session 28, on `master` tracking `origin/master`. P1-07 is complete at `0bd72be`.
+P2-01, P2-02, and P2-03 are complete. P2-04 is next._
 
 **Session owner:** Codex, Phase 2 writing experience.
 
@@ -88,7 +88,7 @@ authority, bounded native scans, exact preflighted mutations, recoverable rollba
 ## Next steps
 
 1. The maintainer enables GitHub private vulnerability reporting and confirms it before `P5-07`.
-2. Start P2-03 with the binder from `book.txt` and parsed scenes, then wire undoable chapter and scene moves.
+2. Start P2-04 with the corkboard from scene synopses, sharing the `BookChange` transaction and binder announcements.
 
 ## Open questions for maintainers
 
@@ -97,6 +97,19 @@ authority, bounded native scans, exact preflighted mutations, recoverable rollba
 ## Session log
 
 Earlier completed sessions are in [the November 2026 archive](archive/SESSION_LOG_2026_11.md).
+
+### Session 28: 2026-11-28: build the Books binder and undoable structural moves (P2-03)
+
+**Changed:** Added pure `src/book-change.js` for binder derivation, part/chapter index-splice reordering, within- and
+cross-chapter scene range moves, and exact inversion (`D-040`). Added `ProsePersistence.applyChange` to commit
+structural moves as one prepared, applied, and finalized multi-file IndexedDB intent. Added `src/app/book-binder-ui.js`
+and `#bookBinder` in `app.html` (with `sw.js` updated to `plainchant-prose-v3`), supporting click, `Alt+ArrowUp` /
+`Alt+ArrowDown`, and `Ctrl/Cmd+Z` / `Ctrl/Cmd+Y` undo/redo with live-region announcements.
+
+**Verified:** `npm test` passed 273/273 (including `test/book-change.test.js` and an expected stale-before mutation
+failure). `npm run test:browser` passed 1/1 compatibility and 48/48 storage and app checks in Google Chrome
+158.0.8127.88. `CARGO_NET_OFFLINE=true npm run tauri:test` passed 18/18. `python3 tools/check_docs.py` and
+`git diff --check` passed. EPUBCheck and Ace were unavailable.
 
 ### Session 27: 2026-11-28: finish P2-01 chapter editing and folder recovery
 
@@ -204,15 +217,3 @@ current book first. `P5-08` tracks retirement of the legacy runtime with a recov
 checks 37/37. Inspected the sample editor at 1366 × 915 and 390 × 844. A temporary header-click fallback triggered
 the workspace regression test. EPUBCheck and Ace were unavailable. The packaged Tauri window and assistive technology
 remain outside this check.
-
-### Session 18: 2026-11-28: replace the inherited studio demo with a starter manuscript
-
-**Changed:** An empty books store opens the first chapter of *The Lantern at Low Tide*, with `book.txt` and two
-Markdown chapters in the normal working-copy store. Help and the legacy library reopen the same copy. Startup skips
-the exact old HTML demo and keeps its legacy record. Edited legacy projects still resume (D-027).
-
-**Verified:** `npm test` passed 262/262 with LibreOffice. `npm run test:browser` passed the compatibility check 1/1
-and storage and manuscript checks 37/37 in Chrome 158.0.8127.88. Browser checks cover concurrent first launches,
-the old demo, edited legacy source, and starter edits surviving reopening. Restoring the old demo in a temporary
-mutation triggered the startup regression test. EPUBCheck and Ace were unavailable. The packaged Tauri window was
-outside this browser startup check.

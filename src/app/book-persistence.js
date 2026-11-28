@@ -412,6 +412,61 @@
             publish();
         }
 
+        function makeIntentId() {
+            if (root.crypto && typeof root.crypto.randomUUID === 'function') return root.crypto.randomUUID();
+            return 'intent-' + now() + '-' + Math.random().toString(36).slice(2, 10);
+        }
+
+        function applyChange(plan, options) {
+            if (!plan || !plan.ok || !Array.isArray(plan.changes) || !plan.changes.length) {
+                return Promise.reject(problem('book-change-invalid', (plan && plan.message) || 'The book change plan is invalid.'));
+            }
+            return queueDurable(true).then(function () {
+                requireEditable();
+                if (dirty.size || removals.size) throw problem('book-dirty', 'Save pending chapter edits before applying a structural move.');
+                if (intents.length) {
+                    status = 'pending-intent'; warning = 'intent-pending'; publish();
+                    throw problem('intent-pending', 'Resolve the pending multi-file operation first.');
+                }
+                const byPath = new Map(durable.files.map(function (file) { return [file.path, file]; }));
+                const changes = plan.changes.map(function (change) {
+                    const current = byPath.get(change.path);
+                    if (!current || current.kind !== 'text' || current.text !== change.before) {
+                        throw problem('book-change-stale', 'The source for ' + change.path + ' changed before applying the structural move.');
+                    }
+                    return { path: change.path, before: Object.assign({}, current), after: Object.assign({}, current, { text: change.after }) };
+                });
+                const timestamp = Math.max(now(), durable.book.updatedAt);
+                const intent = {
+                    id: (options && options.intentId) || makeIntentId(), bookId: bookId, kind: plan.kind || 'book-change',
+                    state: 'prepared', baseRevision: durable.book.revision, createdAt: timestamp, changes: changes
+                };
+                status = 'saving'; publish();
+                return Store.prepareIntent(db, intent)
+                    .then(function () { return Store.applyIntent(db, intent.id, timestamp); })
+                    .then(function (written) { return Store.resolveIntent(db, intent.id, 'finalize', timestamp).then(function () { return written; }); })
+                    .then(function (written) {
+                        durable.book = written;
+                        changes.forEach(function (change) {
+                            const idx = durable.files.findIndex(function (file) { return file.path === change.path; });
+                            const updated = Object.assign({}, change.after, { bookId: bookId, revision: written.revision, updatedAt: written.updatedAt });
+                            if (idx === -1) durable.files.push(updated); else durable.files[idx] = updated;
+                        });
+                        status = 'saved';
+                        warning = warning === 'intent-pending' ? null : warning;
+                        broadcast(written.revision); publish();
+                        return { book: Object.assign({}, durable.book), files: durable.files.map(function (f) { return Object.assign({}, f); }), state: state() };
+                    }).catch(function (error) {
+                        return Store.loadBookIntents(db, bookId).then(function (remaining) {
+                            intents = remaining;
+                            if (intents.length) { status = 'pending-intent'; warning = 'intent-pending'; publish(); }
+                            else failedSave(error);
+                            throw storageError(error);
+                        }, function () { throw storageError(error); });
+                    });
+            });
+        }
+
         return Object.freeze({
             open: open,
             state: state,
@@ -426,6 +481,7 @@
             removePath: removePath,
             flushEmergency: flushEmergency,
             save: function () { return queueDurable(true); },
+            applyChange: applyChange,
             softDelete: softDelete,
             restoreDeleted: restoreDeleted,
             deleteForever: deleteForever,
