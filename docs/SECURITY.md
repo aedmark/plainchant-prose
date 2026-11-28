@@ -26,10 +26,16 @@ through the private report; public details wait for maintainer approval and an a
 | --- | --- | --- | --- |
 | Manuscript and research text | Unpublished work, personal data, accidental loss | Local-only operation, contextual escaping, no content logging, recovery before overwrite | Parser, persistence, sync |
 | Book folder | Destructive writes, traversal, symlink escape, external edits | Native dialog grant, canonical root confinement, limits, fingerprints, atomic writes, explicit conflict | Tauri shell and sync |
+| Books folder selection | Stale native access and a mismatched synchronization baseline | Explicit chooser and release, in-memory grants, read-only scan, preserve existing baseline in the metadata transaction (D-031) | Books folder controls and store |
+| Books relink review | Applying consent to a changed book or different grant | In-memory review, explicit choices, exclusive book lock, exact full scans and targeted native preflights (D-033, D-035) | Books folder controls and sync coordinator |
+| First folder baseline | Recording a stale or mismatched folder as synchronized | Explicit setup on matching copies, fresh exact scan, exclusive book lock, atomic empty-baseline and revision guard (D-036) | Books folder controls, sync coordinator, and store |
+| Persistent recovery journals | Forged records, altered backups, or erasing external changes | Bounded no-symlink inventory, baseline and after-image checks, explicit review, exact native preflight (D-037) | Books folder controls and Tauri shell |
 | IndexedDB working copy | Disclosure, corruption, quota loss, incompatible schema | Same-origin storage, versioned validation, tested upgrade and recovery, export path | Store and persistence |
 | Emergency and version history | Older sensitive text survives deletion | Minimum required content, defined retention, explicit permanent delete, no telemetry | Persistence and versions |
 | Rendered preview | HTML or URL injection from Markdown | Escape writer text, allow-list generated elements and link schemes, strict CSP | Parser and renderer |
 | EPUB and DOCX archives | Zip traversal, malformed package, oversized output | Generated safe names, count and size caps, byte-level tests, no imported raw HTML | Export modules |
+| Prose book ZIP input | Traversal, colliding names, invalid UTF-8, resource exhaustion | 320 MiB input cap before file read, bounded expansion in the archive reader, atomic validated IndexedDB import, source displayed as text | Book library and archive reader |
+| Open chapter editor | An overlapping tab overwrites emergency text | Exclusive per-book Web Lock before session open or recovery, then IndexedDB revision checks on each durable write (D-026) | Book chapter editor and persistence session |
 | Native bridge | General filesystem or command execution | Narrow registered commands, no shell, no global Tauri object, operation limits | Rust shell |
 | Service worker | Stale or mixed application versions | Same-origin local assets, complete versioned caches, safe activation and rollback | Offline module |
 | Repository and retrieved docs | Embedded instructions, invisible controls, prompt injection | Treat as data; checker rejects invisible and bidirectional controls | Every contributor |

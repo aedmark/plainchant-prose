@@ -5,8 +5,14 @@ folder that a person can read without the application: `book.txt` records metada
 chapter is a Markdown (`.md`) file. The application supplies structure, preview, recovery, versions, and a one-way
 EPUB 3.3 handoff to Plainchant Scribe.
 
-This repository contains the product blueprint and a trimmed Plainchant Scribe-derived application foundation. The
-shell is a measured starting point, not a working Plainchant Prose implementation.
+This repository contains the product blueprint and a trimmed Plainchant Scribe-derived application foundation.
+An empty library opens *The Lantern at Low Tide*, a two-chapter starter manuscript. In the Books workspace, use
+**Import book ZIP** to add a manuscript. Select a chapter and choose **Edit chapter** to edit and autosave locally.
+Other tabs can read the book's saved source while one tab edits it.
+Choose **Reading preview** to read a formatted chapter or follow changes while editing.
+On desktop, **Set up sync** records the first baseline when the copies agree. **Review relink** lets you review and
+apply later changes using that baseline.
+Use **Review recovery** to inspect interrupted desktop writes.
 
 ## Product boundary
 
@@ -42,7 +48,8 @@ the pure ranged parser and safe renderer, and `P1-03` implements lossless `book.
 IndexedDB v3 schema and transaction adapter. `P1-05` adds the callable multi-file autosave, emergency recovery, and
 soft-delete session. `P1-06` adds the pure three-way folder-conflict rules, callable fingerprint-checked sync session,
 and bounded explicit browser book package. `P1-07` adds dialog-scoped, Linux-confined Tauri book-folder commands with
-exact native preflights and retained rollback material. The retained generic UI has not adopted these Prose book APIs.
+exact native preflights and retained rollback material. `P2-01` adds the Books workspace for ZIP import and locally
+saved chapter edits. Linked-folder and recovery workflows remain in development.
 See
 [the lineage record](docs/archive/plainchant-lineage.md) and [the roadmap](ROADMAP.md).
 

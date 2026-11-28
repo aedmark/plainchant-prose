@@ -684,6 +684,111 @@
         });
     }
 
+    function hintRanges(source, chapter) {
+        const hints = [];
+        const hidden = chapter.notes.concat(chapter.boneyards)
+            .sort(function (left, right) { return left.range.start - right.range.start; });
+        function mark(start, end, kind) {
+            if (kind !== 'private' && (hiddenAt(hidden, start) || hiddenAt(hidden, end - 1))) return;
+            hints.push({ start: start, end: end, kind: kind });
+        }
+        function delimiters(range, width, kind) {
+            mark(range.start, range.start + width, kind);
+            mark(range.end - width, range.end, kind);
+        }
+        function emphasis(nodes) {
+            for (const node of nodes) {
+                if (node.type !== 'bold' && node.type !== 'italic') continue;
+                delimiters(node.range, node.type === 'bold' ? 2 : 1, 'emphasis');
+                emphasis(node.children);
+            }
+        }
+        for (const block of chapter.blocks) {
+            if (block.type === 'title' || block.type === 'heading') {
+                mark(block.range.start, block.range.start + (block.level || 1), 'heading');
+            } else if (block.type === 'scene-break') {
+                for (let at = source.indexOf('*', block.range.start); at !== -1 && at < block.range.end;
+                    at = source.indexOf('*', at + 1)) mark(at, at + 1, 'scene');
+            }
+            if (block.inlines) emphasis(block.inlines);
+            for (const line of block.lines || []) {
+                if (block.type === 'quote') mark(line.range.start, line.range.start + 1, 'quote');
+                emphasis(line.inlines);
+            }
+        }
+        for (const scene of chapter.scenes) {
+            if (scene.synopsis) mark(scene.synopsis.range.start, scene.synopsis.range.start + 1, 'scene');
+        }
+        for (const node of hidden) delimiters(node.range, 2, 'private');
+        for (const reference of chapter.footnotes.references) mark(reference.range.start, reference.range.end, 'footnote');
+        for (const definition of chapter.footnotes.definitions) {
+            mark(definition.range.start, definition.labelRange.end + 2, 'footnote');
+            for (const inlines of definition.inlines) emphasis(inlines);
+        }
+        return hints.sort(function (left, right) { return left.start - right.start; });
+    }
+
+    function inlineRunAt(chapter, start, end) {
+        const block = chapter.blocks.find(function (item) {
+            return item.range.start <= start && item.range.end >= end;
+        });
+        if (!block) return null;
+        const line = block.lines && block.lines.find(function (item) {
+            return item.range.start <= start && item.range.end >= end;
+        });
+        return { type: block.type, inlines: block.inlines || (line && line.inlines) || [] };
+    }
+
+    function planEmphasis(source, start, end, kind) {
+        const mark = kind === 'bold' ? '**' : kind === 'italic' ? '*' : '';
+        if (!mark || typeof source !== 'string' || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+            start < 0 || end <= start || end > source.length) return null;
+        const selection = source.slice(start, end);
+        const text = selection.trim();
+        if (!text || /[\r\n]/.test(selection)) return null;
+        const from = start + selection.indexOf(text);
+        const to = from + text.length;
+        if (source.charAt(from - 1) === '*' || source.charAt(to) === '*') return null;
+        const before = inlineRunAt(parseChapter(source), from, to);
+        if (!before || !before.inlines.some(function (node) {
+            return node.type === 'text' && !node.escaped && node.range.start <= from && node.range.end >= to;
+        })) return null;
+
+        const insert = mark + text + mark;
+        const insertEnd = from + insert.length;
+        const after = inlineRunAt(parseChapter(source.slice(0, from) + insert + source.slice(to)), from, insertEnd);
+        // Existing delimiters and Prose structural marks can affect which span the parser recognizes.
+        if (!after || after.type !== before.type || !after.inlines.some(function (node) {
+            return node.type === kind && node.range.start === from && node.range.end === insertEnd;
+        })) return null;
+
+        return { from: from, to: to, insert: insert, selStart: from + mark.length, selEnd: to + mark.length };
+    }
+
+    function planTypingMark(source, start, end, kind) {
+        if (typeof source !== 'string' || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
+            start < 0 || end < start || end > source.length || (start === 0 && source.startsWith('\uFEFF'))) return null;
+        if (kind === 'scene-break') {
+            if (start !== end || (start > 0 && source[start - 1] !== '\n') ||
+                (start < source.length && !/^\r?\n/.test(source.slice(start, start + 2)))) return null;
+            const mark = '* * *';
+            const newline = source.match(/\r?\n/)?.[0] || '\n';
+            const insert = mark + (start === source.length ? newline : '');
+            const chapter = parseChapter(source.slice(0, start) + insert + source.slice(end));
+            if (!chapter.blocks.some((block) => block.type === kind && block.range.start === start)) return null;
+            const nextLine = start + mark.length + (/^\r\n/.test(source.slice(start, start + 2)) ? 2 :
+                start < source.length ? 1 : newline.length);
+            return { from: start, to: end, insert, selStart: nextLine, selEnd: nextLine };
+        }
+        if (kind !== 'note' && kind !== 'boneyard') return null;
+        const [open, close] = kind === 'note' ? ['[[', ']]'] : ['/*', '*/'];
+        const insert = open + source.slice(start, end) + close;
+        const chapter = parseChapter(source.slice(0, start) + insert + source.slice(end));
+        const marks = kind === 'note' ? chapter.notes : chapter.boneyards;
+        if (!marks.some((mark) => mark.range.start === start && mark.range.end === start + insert.length)) return null;
+        return { from: start, to: end, insert, selStart: start + open.length, selEnd: end + open.length };
+    }
+
     function escapeHtml(value) {
         return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -786,6 +891,9 @@
         parse: parse,
         parseBook: parseBook,
         parseChapter: parseChapter,
+        hintRanges: hintRanges,
+        planEmphasis: planEmphasis,
+        planTypingMark: planTypingMark,
         toHTML: toHTML,
         escapeHtml: escapeHtml
     };

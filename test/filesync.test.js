@@ -91,6 +91,22 @@ test('file sync: case and Unicode aliases conflict before any action can run', (
     assert.equal(result.conflicts[0].code, 'path-collision');
 });
 
+test('file sync: read-only comparison separates exact matches, line endings, content, and missing files', () => {
+    const local = [syncEntry('book.txt', 'a'), syncEntry('one.md', 'b'), syncEntry('Café.md', 'a'),
+        syncEntry('research/memo.bin', 'a', 'a', 'binary')];
+    const disk = [syncEntry('book.txt', 'a'), syncEntry('one.md', 'b', 'c'), syncEntry('Cafe\u0301.md', 'a'),
+        syncEntry('research/memo.bin', 'b', 'b', 'binary')];
+    const rows = FileSync.compareSnapshots(local, disk);
+    assert.deepEqual(rows, [
+        { path: 'Cafe\u0301.md', status: 'folder-only', nameCollision: true },
+        { path: 'Café.md', status: 'working-copy-only', nameCollision: true },
+        { path: 'book.txt', status: 'exact-match', nameCollision: false },
+        { path: 'one.md', status: 'line-endings', nameCollision: false },
+        { path: 'research/memo.bin', status: 'different', nameCollision: false }
+    ]);
+    assert.throws(() => FileSync.compareSnapshots(local, disk.concat(disk[0])));
+});
+
 test('file sync: exact fingerprints, not timestamps, guard the final write preflight', () => {
     assert.ok(FileSync.preflight(syncFingerprint('a'), syncEntry('one.md', 'b', 'a')).ok);
     const changed = FileSync.preflight(syncFingerprint('a'), syncEntry('one.md', 'a', 'b'));
@@ -98,6 +114,30 @@ test('file sync: exact fingerprints, not timestamps, guard the final write prefl
     assert.equal(changed.code, 'folder-changed-before-write');
     assert.equal(FileSync.preflight(null, null).ok, true);
     assert.equal(FileSync.preflight(null, syncEntry('one.md', 'a')).ok, false);
+});
+
+test('file sync: relink asks about changes on either side and leaves aliases and rename evidence blocked', () => {
+    const entries = (items) => Object.entries(items).map(([path, marks]) => syncEntry(path, ...marks));
+    const base = entries({ 'alias.md': ['a'], 'both.md': ['a'], 'gone.md': ['a'], 'lines.md': ['a'],
+        'local.md': ['a'], 'old.md': ['d'], 'stable.md': ['a'] });
+    const local = entries({ 'alias.md': ['a'], 'both.md': ['b'], 'lines.md': ['a'],
+        'local.md': ['b'], 'old.md': ['d'], 'stable.md': ['a'], 'research/notes.md': ['a', 'a', 'binary'] });
+    const disk = entries({ 'ALIAS.md': ['b'], 'both.md': ['c'], 'lines.md': ['a', 'b'],
+        'local.md': ['a'], 'new.md': ['d'], 'stable.md': ['a'] });
+    const rows = new Map(FileSync.reviewRelink(base, local, disk).map((row) => [row.path, row]));
+    assert.equal(rows.has('stable.md'), false);
+    assert.equal(rows.get('alias.md').blocker, 'filename-collision');
+    assert.equal(rows.get('ALIAS.md').blocker, 'filename-collision');
+    assert.equal(rows.get('old.md').blocker, 'possible-rename');
+    assert.equal(rows.get('new.md').blocker, 'possible-rename');
+    assert.equal(rows.get('gone.md').choice, 'accept');
+    assert.equal(rows.get('local.md').choice, 'write');
+    assert.equal(rows.get('both.md').choice, 'load');
+    assert.equal(rows.get('lines.md').choice, 'accept');
+    assert.equal(rows.get('lines.md').folder, 'line-endings');
+    assert.equal(rows.get('research/notes.md').blocker, 'file-representation');
+    assert.ok(FileSync.sameSnapshot(base, base.slice().reverse()));
+    assert.equal(FileSync.sameSnapshot(base, disk), false);
 });
 
 test('file sync: malformed snapshots are refused before planning', () => {

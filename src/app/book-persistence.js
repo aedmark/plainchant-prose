@@ -303,7 +303,14 @@
                         }
                     };
                 }
-                if (!emergency) { publish(); return state(); }
+                if (!emergency) {
+                    if (status === 'saved' && intents.length) {
+                        status = 'pending-intent';
+                        warning = 'intent-pending';
+                    }
+                    publish();
+                    return state();
+                }
                 return recoverRecord(emergency, durable, intents);
             });
         }
@@ -408,6 +415,12 @@
         return Object.freeze({
             open: open,
             state: state,
+            snapshot: function () {
+                if (!durable) return null;
+                return { book: Object.assign({}, durable.book), files: durable.files.map(function (file) {
+                    return Object.assign({}, file);
+                }) };
+            },
             putText: putText,
             putBinary: putBinary,
             removePath: removePath,

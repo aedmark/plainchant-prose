@@ -84,8 +84,12 @@ function renderLibrary() {
             titleBtn.innerHTML = '<strong></strong><span></span>';
             titleBtn.querySelector('strong').textContent = script.title || 'Untitled Page';
             titleBtn.querySelector('span').textContent = meta;
-            titleBtn.addEventListener('click', () => {
+            titleBtn.addEventListener('click', async () => {
                 if (libraryView === 'trash') return;
+                if (!(await openLegacyWorkspace())) {
+                    libraryStatus.textContent = bookLibraryStatus.textContent;
+                    return;
+                }
                 flushSave();
                 currentScriptId = script.id;
                 selectedPcId = null;
@@ -163,17 +167,19 @@ function renderLibrary() {
 }
 
 function openLibrary() {
-    flushSave();
+    if (!isBookWorkspace()) flushSave();
+    libraryStatus.textContent = '';
     librarySearch.value = '';
     setLibraryView('active');
     openModal(libraryModal, { focus: '#librarySearch' });
 }
 
 document.getElementById('libraryBtn').addEventListener('click', openLibrary);
+document.getElementById('bookLegacyBtn').addEventListener('click', openLibrary);
 librarySearch.addEventListener('input', renderLibrary);
 libViewScripts.addEventListener('click', () => setLibraryView('active'));
 libViewTrash.addEventListener('click', () => setLibraryView('trash'));
 libStarterBtn.addEventListener('click', () => {
-    loadStarterProject();
     closeModal(libraryModal);
+    openBookLibrary('starter');
 });

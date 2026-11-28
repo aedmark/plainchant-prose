@@ -13,7 +13,68 @@
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <link rel="stylesheet" href="src/styles.css">
 </head>
-<body data-view="write" data-panes="both">
+<body data-workspace="books" data-view="write" data-panes="both">
+
+<main id="book-workspace" aria-labelledby="book-workspace-title">
+    <header class="book-workspace-header">
+        <h1 id="book-workspace-title">Plainchant Prose</h1>
+        <div class="book-actions">
+            <button type="button" class="book-button" id="bookImportBtn" disabled>Import book ZIP&hellip;</button>
+            <input type="file" id="bookImportInput" accept=".zip,application/zip" hidden>
+            <button type="button" class="book-button" id="bookHelpBtn">Help</button>
+            <button type="button" class="book-button" id="bookLegacyBtn">Legacy projects</button>
+        </div>
+    </header>
+    <div class="book-workspace-body">
+        <aside class="book-workspace-nav" aria-label="Book and source selection">
+            <label for="bookLibrarySelect">Book</label>
+            <select id="bookLibrarySelect" disabled></select>
+            <label for="bookSourceSelect">Source file</label>
+            <select id="bookSourceSelect" disabled></select>
+            <section id="bookFolderControls" class="book-folder-controls" aria-label="Book folder" hidden>
+                <p id="bookFolderStatus" role="status"></p>
+                <p id="bookFolderRecovery" role="status" hidden>Folder recovery is pending. Keep the recovery files in the folder.</p>
+                <div class="book-actions">
+                    <button type="button" class="book-button" id="bookFolderLinkBtn">Link folder&hellip;</button>
+                    <button type="button" class="book-button" id="bookFolderCheckBtn" hidden>Check folder</button>
+                    <button type="button" class="book-button" id="bookFolderCompareBtn" hidden>Compare copies&hellip;</button>
+                    <button type="button" class="book-button" id="bookFolderSetupBtn" hidden>Set up sync&hellip;</button>
+                    <button type="button" class="book-button" id="bookFolderReviewBtn" hidden>Review relink&hellip;</button>
+                    <button type="button" class="book-button" id="bookFolderRecoverBtn" hidden>Review recovery&hellip;</button>
+                    <button type="button" class="book-button" id="bookFolderReleaseBtn" hidden>Release access</button>
+                </div>
+            </section>
+        </aside>
+        <section class="book-document" aria-labelledby="bookDocumentTitle">
+            <div class="book-document-bar">
+                <div>
+                    <h2 id="bookDocumentTitle">Books</h2>
+                    <p id="bookLibraryStatus" role="status"></p>
+                    <p id="bookHintStatus" role="status"></p>
+                </div>
+                <div class="book-actions">
+                    <button type="button" class="book-button primary" id="bookEditBtn" hidden>Edit chapter</button>
+                    <button type="button" class="book-button" id="bookPreviewBtn" aria-controls="bookReadingPreview" aria-pressed="false" hidden>Reading preview</button>
+                    <button type="button" class="book-button" id="bookHintsBtn" aria-pressed="false" hidden>Colour hints</button>
+                    <button type="button" class="book-button" id="bookFocusBtn" aria-pressed="false" hidden>Focus mode</button>
+                    <button type="button" class="book-button" id="bookSaveBtn" hidden>Save</button>
+                    <button type="button" class="book-button primary" id="bookDoneBtn" hidden>Done editing</button>
+                </div>
+            </div>
+            <div id="bookChapterSurfaces">
+                <pre class="book-source" id="bookLibrarySource" aria-label="Saved source" tabindex="0" hidden></pre>
+                <div id="bookEditorSurface" hidden>
+                    <div id="bookHintLayer" aria-hidden="true"><div id="bookHintText" class="book-source"></div></div>
+                    <textarea class="book-source" id="bookChapterEditor" aria-label="Chapter source" spellcheck="true" hidden></textarea>
+                    <textarea class="book-source" id="bookHintMeasure" aria-hidden="true" tabindex="-1" spellcheck="false" readonly></textarea>
+                </div>
+                <article id="bookReadingPreview" aria-label="Chapter reading preview" tabindex="0" hidden>
+                    <div id="bookPreviewContent"></div>
+                </article>
+            </div>
+        </section>
+    </div>
+</main>
 
 <div class="mobile-bar">
     <div class="seg" role="group" aria-label="View">
@@ -36,7 +97,8 @@
             <div class="menu-wrap">
                 <button id="fileMenuBtn" type="button" class="btn" aria-haspopup="true" aria-expanded="false" aria-controls="fileMenuPanel" title="Projects, folders, and export">File &#9662;</button>
                 <div id="fileMenuPanel" class="menu-panel" role="menu" aria-label="File" hidden>
-                    <button id="newBtn" type="button" class="menu-item" role="menuitem" title="Start a new project"><span>New project</span></button>
+                    <button id="bookLibraryBtn" type="button" class="menu-item" role="menuitem"><span>Books&hellip;</span></button>
+                    <button id="newBtn" type="button" class="menu-item" role="menuitem" title="Start a blank compatibility project"><span>New legacy project</span></button>
                     <button id="openFileBtn" type="button" class="menu-item" role="menuitem" title="Open Markdown, text, EPUB, DOCX, HTML, CSS, or JavaScript files as a new project"><span>Open file&hellip;</span></button>
                     <button id="folderBtn" type="button" class="menu-item" role="menuitem" title="Open a folder as a project (a folder that is already a project opens that project)"><span>Open folder&hellip;</span></button>
                     <button id="libraryBtn" type="button" class="menu-item" role="menuitem" title="Open a project from your library"><span>Open project&hellip;</span></button>
@@ -51,6 +113,8 @@
                     <div class="menu-sep" role="separator"></div>
                     <button id="copyBtn" type="button" class="menu-item" role="menuitem" title="Copy current file"><span>Copy file</span></button>
                     <button id="formatBtn" type="button" class="menu-item" role="menuitem" title="Re-indent and tidy the open HTML, CSS, or JS file"><span>Format file</span><kbd>Alt+Shift+F</kbd></button>
+                    <button id="markdownBoldBtn" type="button" class="menu-item" role="menuitem" aria-keyshortcuts="Control+B Meta+B" disabled><span>Add bold</span><kbd>Ctrl/Cmd+B</kbd></button>
+                    <button id="markdownItalicBtn" type="button" class="menu-item" role="menuitem" aria-keyshortcuts="Control+I Meta+I" disabled><span>Add italic</span><kbd>Ctrl/Cmd+I</kbd></button>
                     <button id="menuFindBtn" type="button" class="menu-item" role="menuitem" title="Find in the open file"><span>Find&hellip;</span><kbd>Ctrl/Cmd+F</kbd></button>
                     <button id="menuReplaceBtn" type="button" class="menu-item" role="menuitem" title="Find and replace in the open file"><span>Replace&hellip;</span><kbd>Ctrl/Cmd+H</kbd></button>
                     <button id="menuFindProjectBtn" type="button" class="menu-item" role="menuitem" title="Find and replace across the project"><span>Find in project&hellip;</span><kbd>Ctrl/Cmd+Shift+F</kbd></button>
@@ -377,13 +441,91 @@
                 <button type="button" class="chip" id="libViewScripts" aria-pressed="true">Projects</button>
                 <button type="button" class="chip" id="libViewTrash" aria-pressed="false">Recently deleted</button>
             </div>
-            <button type="button" class="chip" id="libStarterBtn">Load starter project</button>
+            <button type="button" class="chip" id="libStarterBtn">Open starter book</button>
             <button type="button" class="chip" id="libImport">Open file&hellip;</button>
             <input type="file" id="importInput" accept=".md,.txt,text/markdown,text/plain,.epub,application/epub+zip,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.html,.htm,.css,.js" multiple hidden>
         </div>
         <div id="library-list" class="modal-body"></div>
         <div id="library-status" role="status" aria-live="polite"></div>
     </div>
+</div>
+
+<div id="book-folder-comparison" class="modal-overlay">
+    <section class="modal-content wide" role="dialog" aria-modal="true" aria-labelledby="bookFolderCompareTitle">
+        <div class="modal-header">
+            <h2 id="bookFolderCompareTitle">Compare folder and working copy</h2>
+            <button type="button" class="modal-close" data-close aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body book-folder-comparison-body">
+            <p id="bookFolderCompareScope"></p>
+            <p id="bookFolderComparePending" hidden>The editor has changes outside this saved revision.</p>
+            <p id="bookFolderCompareRecovery" hidden>Folder recovery is pending. These results reflect the last scan.</p>
+            <p id="bookFolderSetupStatus" hidden></p>
+            <label class="check-row"><input id="bookFolderDifferencesOnly" type="checkbox" checked> Show differences only</label>
+            <p id="bookFolderCompareStatus" role="status"></p>
+            <table id="bookFolderCompareTable" class="book-folder-comparison-table" aria-label="File comparison" hidden>
+                <thead><tr><th scope="col">File</th><th scope="col">Result</th></tr></thead>
+                <tbody id="bookFolderCompareRows"></tbody>
+            </table>
+            <div class="book-actions" id="bookFolderComparePages" hidden>
+                <button class="book-button" id="bookFolderComparePrev" type="button">Previous files</button>
+                <button class="book-button" id="bookFolderCompareNext" type="button">Next files</button>
+            </div>
+        </div>
+        <div class="modal-footer" id="bookFolderSetupActions" hidden>
+            <button type="button" class="book-button" data-close>Cancel</button>
+            <button type="button" class="book-button primary" id="bookFolderSetupSave" disabled>Save initial baseline</button>
+        </div>
+    </section>
+</div>
+
+<div id="book-folder-review" class="modal-overlay">
+    <section class="modal-content wide" role="dialog" aria-modal="true" aria-labelledby="bookFolderReviewTitle">
+        <div class="modal-header">
+            <h2 id="bookFolderReviewTitle">Review folder relink</h2>
+            <button type="button" class="modal-close" data-close aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body book-folder-comparison-body">
+            <p id="bookFolderReviewScope"></p>
+            <p id="bookFolderReviewPending" hidden>Finish editing or resolve working-copy recovery before applying.</p>
+            <p id="bookFolderReviewRecovery" hidden>Resolve pending folder recovery before applying.</p>
+            <table id="bookFolderReviewTable" class="book-folder-comparison-table" aria-label="Changes since the saved baseline" hidden>
+                <thead><tr><th scope="col">File</th><th scope="col">Working copy</th><th scope="col">Folder</th><th scope="col">Choice</th></tr></thead>
+                <tbody id="bookFolderReviewRows"></tbody>
+            </table>
+            <div class="book-actions" id="bookFolderReviewPages" hidden>
+                <button class="book-button" id="bookFolderReviewPrev" type="button">Previous files</button>
+                <button class="book-button" id="bookFolderReviewNext" type="button">Next files</button>
+            </div>
+            <p id="bookFolderReviewStatus" role="status"></p>
+            <label class="check-row"><input id="bookFolderReviewApproval" type="checkbox"> Use the saved sync baseline for this folder</label>
+            <button type="button" class="book-button" id="bookFolderReviewExport">Save working copy ZIP&hellip;</button>
+            <p id="bookFolderReviewExportStatus" role="status"></p>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="book-button" data-close>Cancel</button>
+            <button type="button" class="book-button primary" id="bookFolderReviewApply" disabled>Apply choices</button>
+        </div>
+    </section>
+</div>
+
+<div id="book-folder-recovery" class="modal-overlay">
+    <section class="modal-content wide" role="dialog" aria-modal="true" aria-labelledby="bookFolderRecoveryTitle">
+        <div class="modal-header">
+            <h2 id="bookFolderRecoveryTitle">Review interrupted folder writes</h2>
+            <button type="button" class="modal-close" data-close aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body book-folder-comparison-body">
+            <p id="bookFolderRecoveryScope"></p>
+            <p id="bookFolderRecoveryChoices"></p>
+            <ul id="bookFolderRecoveryFiles"></ul>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="book-button" data-close>Cancel</button>
+            <button type="button" class="book-button" id="bookFolderRecoveryRestore">Restore saved folder files</button>
+            <button type="button" class="book-button primary" id="bookFolderRecoveryFinish">Keep files and finish sync</button>
+        </div>
+    </section>
 </div>
 
 <div id="versions-modal" class="modal-overlay">
@@ -537,13 +679,19 @@
             <button type="button" class="modal-close" data-close aria-label="Close">&times;</button>
         </div>
         <div class="modal-body">
-            <h3>Foundation shell</h3>
-            <p>Plainchant Prose is in development. This shell preserves local projects, versions, find and replace, offline use, folder access, Markdown ingestion, and EPUB export while the Prose manuscript model is built.</p>
-            <p>Files remain authoritative. Use <strong>Open folder</strong> for a local project, <strong>Save</strong> for the recoverable working copy, and <strong>Export</strong> to write files back to disk.</p>
+            <h3>Write in a book</h3>
+            <p>Open the starter book below or use <strong>Import book ZIP</strong> in Books. Each book has a <code>book.txt</code> index and plain Markdown chapters.</p>
+            <p>Select a chapter and choose <strong>Edit chapter</strong>. Prose saves your changes locally as you write.</p>
+            <p>Use <strong>Reading preview</strong> to read the formatted chapter or see it update while you edit.</p>
+            <p>On desktop, use <strong>Set up sync</strong> when the working copy and selected folder agree.</p>
+            <p>After relinking a desktop folder with a saved sync baseline, use <strong>Review relink</strong> to choose what to apply.</p>
+            <p>If a desktop folder reports an interrupted write, use <strong>Review recovery</strong> to check the saved folder files.</p>
+            <p>Use <strong>Colour hints</strong> to highlight Markdown and Prose marks in the chapter editor.</p>
+            <p>Choose <strong>Focus mode</strong> to hide book navigation while editing. Press <kbd>Esc</kbd> to bring it back.</p>
             <h3 id="shortcutsHeading">Keyboard Shortcuts</h3>
             <div id="shortcutList" class="shortcut-list" aria-labelledby="shortcutsHeading"></div>
             <div class="help-actions">
-                <button type="button" class="btn primary" id="helpLoadStarter">Load starter project</button>
+                <button type="button" class="btn primary" id="helpLoadStarter">Open starter book</button>
             </div>
         </div>
         <div class="modal-footer">
@@ -602,7 +750,9 @@
 <script src="src/filesync.js"></script>
 <script src="src/finding.js"></script>
 <script src="src/zip.js"></script>
-<script src="src/book-archive.js"></script>
+<script src="src/book-index.js"></script>
+<script src="src/splice.js"></script>
+<script src="src/prose.js"></script>
 <script src="src/imagelib.js"></script>
 <script src="src/hints.js"></script>
 <script src="src/projectlink.js"></script>
@@ -618,6 +768,7 @@
 <script src="src/book-blocks.js"></script>
 <script src="src/book-export.js"></script>
 <script src="src/epub.js"></script>
+<script src="src/book-archive.js"></script>
 <script src="src/markdown-import.js"></script>
 <script src="src/xhtml.js"></script>
 <script src="src/book-lang.js"></script>
@@ -633,6 +784,11 @@
 <script src="src/app/assets.js"></script>
 <script src="src/app/dialogs.js"></script>
 <script src="src/app/library-ui.js"></script>
+<script src="src/app/book-library-ui.js"></script>
+<script src="src/app/book-editor-ui.js"></script>
+<script src="src/app/book-hints-ui.js"></script>
+<script src="src/app/book-preview-ui.js"></script>
+<script src="src/app/book-folder-ui.js"></script>
 <script src="src/app/versions-ui.js"></script>
 <script src="src/app/settings.js"></script>
 <script src="src/app/typing.js"></script>

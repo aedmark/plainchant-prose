@@ -2,11 +2,13 @@ let startup = null;
 
 async function start() {
     fitToViewport();
-    await restoreLastScript();
+    const restored = await restoreLastScript();
+    if (restored) await openLegacyWorkspace();
     render(false);
     syncElementState();
     resetHistory();
     startSafekeeping();
+    if (!restored) await openBookLibrary('first-launch');
 }
 
 function whenReady() {

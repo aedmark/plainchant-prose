@@ -26,7 +26,7 @@ function langForFile(filePath) {
 
 let currentScriptId = newId();
 let autoSaveTimer;
-let projectFiles = Project.starter();
+let projectFiles = { html: '', css: '', js: '' };
 let openTabs = ['index.html', 'styles.css', 'script.js'];
 let activeFile = 'index.html';
 let activeHtmlFile = 'index.html';

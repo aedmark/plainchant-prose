@@ -8,6 +8,7 @@ async function importEpub(file) {
     if (file.size > Epub.LIMITS.total) { showNotice(file.name + ' is larger than ' + Math.round(Epub.LIMITS.total / 1048576) + ' MB, so it was not imported.', true); return; }
     let book;
     try { book = await Epub.read(new Uint8Array(await file.arrayBuffer())); } catch (e) { showNotice(e.message, true); return; }
+    if (!(await openLegacyWorkspace())) { showNotice(bookLibraryStatus.textContent, true); return; }
     flushSave();
     currentScriptId = newId();
     selectedPcId = null;
@@ -30,6 +31,7 @@ async function importDocx(file) {
     if (file.size > Epub.LIMITS.total) { showNotice(file.name + ' is larger than ' + Math.round(Epub.LIMITS.total / 1048576) + ' MB, so it was not imported.', true); return; }
     let made;
     try { made = DocxImport.newBook(await Docx.read(new Uint8Array(await file.arrayBuffer())), { name: file.name }); } catch (e) { showNotice(file.name + ': ' + e.message, true); return; }
+    if (!(await openLegacyWorkspace())) { showNotice(bookLibraryStatus.textContent, true); return; }
     flushSave();
     currentScriptId = newId();
     selectedPcId = null;
@@ -66,6 +68,7 @@ async function importFiles(fileList) {
         if (Importing.kindOf(file.name) === 'html' && /^\s*\{|PLAINCHANT:FILE:/.test(text)) Object.assign(entries, Project.unpack(text).entries);
         else entries[file.name] = text;
     }
+    if (!(await openLegacyWorkspace())) { showNotice(bookLibraryStatus.textContent, true); return; }
     flushSave();
     currentScriptId = newId();
     selectedPcId = null;
@@ -87,7 +90,7 @@ importInput.addEventListener('change', () => {
 
 let dragDepth = 0;
 window.addEventListener('dragenter', (e) => {
-    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    if (isBookWorkspace() || !e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
     dragDepth++;
     dropHint.hidden = false;
 });
@@ -103,5 +106,6 @@ window.addEventListener('drop', (e) => {
     dropHint.hidden = true;
     if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
     e.preventDefault();
+    if (isBookWorkspace()) { showNotice('Use Import book ZIP to add a book.'); return; }
     importFiles(e.dataTransfer.files);
 });

@@ -594,3 +594,11 @@ test('folders: moveFolder refuses unsafe or clashing moves', () => {
     assert.ok(Project.validateFolderPath(['index.html'], [], 'index.html/x').error);
     assert.equal(Project.validateFolderPath(['index.html'], ['img'], '/assets//fonts/').path, 'assets/fonts');
 });
+
+test('project: the exact legacy starter can be skipped on startup without classifying edited copies as the demo', () => {
+    const project = Project.starter();
+    assert.equal(Project.isLegacyStarter(Project.pack(project)), true);
+    project.entries['script.js'] += '\n// Writer change';
+    project.js = project.entries['script.js'];
+    assert.equal(Project.isLegacyStarter(Project.pack(project)), false);
+});

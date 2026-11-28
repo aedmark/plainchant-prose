@@ -51,6 +51,37 @@ test('splice: refuses overlap, shared starts, invalid ranges, and non-string rep
     assert.equal(codeFor([{ start: 1, end: 2, text: 4 }]), 'edit-text-not-string');
 });
 
+test('splice: textarea ranges map back to exact UTF-16 source with mixed newlines', function () {
+    const source = '\uFEFF# A🚀\r\n\r\nFirst\nSecond\rLast\r\n';
+    const visible = source.replace(/\r\n?/g, '\n');
+    const start = visible.indexOf('First');
+    const range = Splice.fromTextarea(source, start, start + 'First'.length);
+    assert.equal(source.slice(range.start, range.end), 'First');
+    assert.equal(Splice.apply(source, [{ ...range, text: 'Changed' }]),
+        '\uFEFF# A🚀\r\n\r\nChanged\nSecond\rLast\r\n');
+    const firstBreak = visible.indexOf('\n');
+    assert.deepEqual(Splice.fromTextarea(source, firstBreak, firstBreak), { start: firstBreak, end: firstBreak });
+    assert.deepEqual(Splice.fromTextarea(source, firstBreak, firstBreak + 1), { start: firstBreak, end: firstBreak + 2 });
+    assert.deepEqual(Splice.fromTextarea(source, visible.length, visible.length), { start: source.length, end: source.length });
+    let code;
+    try { Splice.fromTextarea(source, 0, visible.length + 1); } catch (error) { code = error.code; }
+    assert.equal(code, 'edit-range-outside-source');
+});
+
+test('splice: textarea input anchors deletion to the selected side of adjacent mixed newlines', function () {
+    const source = 'A\r\n\nB';
+    const before = 'A\n\nB';
+    const after = 'A\nB';
+    const selection = { start: 2, end: 2 };
+    for (const [direction, caret, expected] of [['Backward', 1, 'A\nB'], ['Forward', 2, 'A\r\nB']]) {
+        const change = Splice.textareaChange(before, after, selection, caret, 'deleteContent' + direction);
+        const range = Splice.fromTextarea(source, change.start, change.end);
+        assert.equal(Splice.apply(source, [{ ...range, text: change.text }]), expected);
+    }
+    assert.deepEqual(Splice.textareaChange('A mistke here', 'A mistake here', { start: 13, end: 13 }, 9,
+        'insertReplacementText'), { start: 6, end: 8, text: 'ake' });
+});
+
 test('book-index: reads immutable ranged metadata and order records with BOM, CRLF, and astral text', function () {
     const source = '\uFEFFTitle: Orbit 🚀\r\nAuthor: A. Writer\r\nLanguage: en\r\nCustom: Edition = First\r\n\r\n' +
         'Part: Launch\r\nchapters/01.md\r\n';

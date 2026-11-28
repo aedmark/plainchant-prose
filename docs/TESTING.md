@@ -13,7 +13,7 @@ and explicit-transfer suites, and the `P1-07` native selected-root suite.
 | Node foundation and Prose domain, current | `npm test` through `test/run.js` | Retained pure modules, structure, packaging, configured oracles, source fixtures, parsing, escaping, lossless index splices, IndexedDB record rules, recovery decisions, three-way sync rules, and bounded book packages remain green | DOM, real IndexedDB, native files, or writing UI | Node and optional external tools |
 | Native Rust shell, current | `cargo test --manifest-path src-tauri/Cargo.toml` | Selected-root ownership, managed-path confinement, fingerprints, limits, rollback, recovery warning, permission loss, and watch coalescing pass on temporary Linux folders | A clicked native dialog, real Tauri event delivery, disk-full behavior, or a packaged window | Rust and Cargo on Linux |
 | Later Prose unit and structure, planned | Expanded `npm test` | Book-change, sync, structure, and export contracts | DOM, real IndexedDB, native files, or writing UI | Later Phase 1 implementation |
-| Browser foundation and persistence, current | `npm run test:browser` | The starter Stage loads under the exact CSP; real Chromium proves schema recovery, concurrency, autosave, emergency text, forced-close reconciliation, folder fingerprints and preflights, explicit ZIP transfer, pending-intent pause, deletion, quota, and lifecycle behavior | Writing UI adoption, real native files, service-worker upgrades, other browsers, assistive technology, or visible layout | Installed Chrome or Chromium |
+| Browser foundation and persistence, current | `npm run test:browser` | Under the exact CSP, Books opens one Markdown starter, saves before legacy navigation, and preserves editing and autosave in focus mode. Colour hints align in a short desktop chapter and a scrolling narrow chapter, restore visible text on induced drift, and support retry. The suite also covers ZIP import, single-writer ownership, undo and redo, recovery, folder preflights, pending intents, deletion, and quota | Packaged Tauri lock availability or text layout, IME and assistive technology, real native files, service-worker upgrades, and a full manual layout matrix | Installed Chrome or Chromium |
 | Browser workflows, planned | Expanded `npm run test:browser` | Editor, undo, IndexedDB, recovery, accessibility mechanics, service worker, and main workflows in one headless engine | Other browsers, real assistive technology, or a human-visible layout | Phase 1 implementation |
 | Desktop shell, current | `npm run tauri:test` | The native Rust shell suite runs through the maintained package command | Native dialogs, real watcher delivery through a packaged webview, and a human-visible window | Rust and Cargo on Linux |
 | EPUB oracle, current when configured | Part of `npm test` | Retained handoff fixtures satisfy the observed EPUBCheck version | Future Prose output, Scribe interpretation, or reading-system rendering | Java and EPUBCheck |
@@ -110,9 +110,10 @@ npm run test:browser
 ```
 
 The dependency-free runner uses an installed Chrome or Chromium, new profiles, temporary HTTP origins, and the exact
-CSP from `src-tauri/tauri.conf.json`. The starter smoke proves that the app and generic Stage bridge load without a
-runtime or policy error. The IndexedDB half drives Chrome through its inherited DevTools pipe, uses only Node platform
-APIs, and overrides one disposable origin to a 1 KiB quota before attempting a valid maximum-size text record. It also
+CSP from `src-tauri/tauri.conf.json`. The compatibility smoke uses a fixed synthetic HTML project in its virtual-time
+startup to check the generic Stage bridge and Markdown shortcuts. The IndexedDB half drives Chrome through its
+inherited DevTools pipe, checks first launch and reopening of the Prose starter, uses only Node platform APIs, and
+overrides one disposable origin to a 1 KiB quota before attempting a valid maximum-size text record. It also
 opens two independent page targets for revision and blocked-upgrade checks. P0-06 validated the starter runner by
 changing the title; P1-04 validated concurrency by removing the in-transaction revision refusal and observing the
 expected stale-revision failure disappear. P1-05 adds real multi-file autosave, a target close and restart, generation
@@ -124,9 +125,14 @@ preflight refusal, one live folder owner, and explicit ZIP round-trip and unsafe
 scan descriptors without rehashing file contents, finalizes recovery identifiers only after the durable final folder
 snapshot, and retains those identifiers when a late change makes the final scan fail.
 
-Later Phase 1 work expands the same command to cover type, undo, binder and corkboard keyboard movement, preview
-escaping, find and replace, theme contrast, zoom, focus order, accessible names,
-service-worker update, and offline reload.
+The Books reading preview check (`P2-02`) uses native text input in Chromium and verifies live updates, undo,
+unchanged DOM blocks, HTML escaping, omitted private marks, scoped endnote focus, light and dark text and link
+contrast, wide and narrow layouts, and temporary hiding in focus mode. The desktop test also resizes the editor
+to phone width while colour hints and preview are active. A fresh page opens the saved starter preview from
+the service worker cache while the test server drops connections.
+
+Later tests expand the command to cover binder and corkboard keyboard movement, find and replace, zoom,
+focus order, accessible names, and service-worker update across releases.
 
 Browser tests run against Chromium for the v0.1 support claim. Results from another engine remain additional evidence
 and do not extend the supported matrix without a later decision (D-013).
@@ -142,7 +148,30 @@ symlinks, Unicode and case aliases, duplicate ownership and release, permission 
 byte limits, stale fingerprints, confined create and replacement, recoverable deletion and move, reverse rollback,
 interruption warning, and deterministic 250-millisecond watch coalescing. Structure tests reject the old renderer-path
 commands and loopback server and require every narrow command registration. A real dialog, real watcher event through
-the webview, disk-full injection, and a packaged-window check remain manual.
+the webview and disk-full injection remain manual.
+
+Chromium loads a same-origin Tauri bridge fixture under the app CSP to test Books folder controls. It checks that
+startup avoids native access, cancelled and rejected choices leave metadata alone, pending recovery stays visible,
+release and failed checks require relink, and relinking preserves a prior fingerprint baseline. This fixture
+also verifies exact and canonical comparison, binary changes, files on either side, filename collisions, paged
+rows, literal filenames, and visible warnings for recovery and unsaved edits. It checks that comparison only
+scans, leaving the book revision and baseline unchanged.
+
+The bridge fixture also drives Review relink from baseline approval through applying individual choices. It
+checks stale exact bytes, an unrelated change during preflight, recovery and editor lock refusal, newline
+preservation, prior versions for loaded files, and saving the baseline before journal finalization.
+
+First-link setup checks differing contents, newline-only agreement, stale exact bytes, both recovery indicators,
+an unchanged working-copy revision, scan-only native traffic, and persistence across restart. An attempted
+second baseline at the same revision exercises the storage-level refusal independently of the UI.
+
+Recovery tests use actual Linux folders for a reopened grant, exact before-image restore, late external edits,
+altered backups, unknown records, and interrupted creates. The Chromium bridge fixture covers baseline matching,
+approved restore, and checkpoint-before-finish. It also checks reviewed ZIP export and accepted deletion with
+the version and index guards. Chapter typing tests cover parser refusal, mixed newlines, selection, and exact undo.
+
+A release-app smoke on Linux checks starter startup, the chapter edit lock, Reading preview, and opening the
+native chooser. Completing a selection and applying recovery through that chooser remain separate manual checks.
 
 ## Handoff oracles
 

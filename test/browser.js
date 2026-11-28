@@ -62,10 +62,14 @@ const probe = [
     'window.addEventListener("unhandledrejection", function (e) { window.__proseBrowserProblems.push("rejection: " + String(e.reason)); });',
     'window.addEventListener("securitypolicyviolation", function (e) { window.__proseBrowserProblems.push("csp: " + e.violatedDirective); });',
     'window.addEventListener("DOMContentLoaded", function () {',
+    '  // The real-time IndexedDB runner covers startup. Give this virtual-time Stage probe a fixed project.',
+    '  restoreLastScript = async function () {',
+    '    loadProjectIntoEditor({ entries: { "index.html": "<!doctype html><html><body><main>Compatibility fixture</main></body></html>" } });',
+    '    return true;',
+    '  };',
     '  setTimeout(async function () {',
     '    try {',
-    '      if (typeof whenReady === "function") await Promise.race([whenReady(), new Promise(function (resolve) { setTimeout(resolve, 2000); })]);',
-    '      if (typeof loadStarterProject === "function") loadStarterProject();',
+    '      await whenReady();',
     '      await new Promise(function (resolve) { setTimeout(resolve, 500); });',
     '      var frame = document.getElementById("stageFrame");',
     '      var frameDoc = frame && frame.contentDocument;',
@@ -75,6 +79,28 @@ const probe = [
     '        bridgeLoaded: Boolean(frameDoc && frameDoc.getElementById("pc-stage-badge")),',
     '        problems: window.__proseBrowserProblems',
     '      };',
+    '      var editMenu = document.getElementById("editMenuBtn");',
+    '      var bold = document.getElementById("markdownBoldBtn");',
+    '      editMenu.click();',
+    '      if (!bold.disabled) throw new Error("Bold is enabled in the HTML compatibility editor");',
+    '      editMenu.click();',
+    '      var source = "# Opening\\n\\nThe harbour was still.\\n";',
+    '      await importFiles([new File([source], "opening.md", { type: "text/markdown" })]);',
+    '      var start = editor.value.indexOf("harbour");',
+    '      editor.setSelectionRange(start, start + "harbour".length);',
+    '      editMenu.click();',
+    '      if (bold.disabled) throw new Error("Bold is disabled on an opened Markdown chapter");',
+    '      bold.click();',
+    '      var marked = source.replace("harbour", "**harbour**");',
+    '      if (editor.value !== marked) throw new Error("Bold did not splice the selection");',
+    '      editor.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));',
+    '      if (editor.value !== source || editor.selectionStart !== start || editor.selectionEnd !== start + 7) throw new Error("Undo did not restore the chapter and selection");',
+    '      editor.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));',
+    '      if (editor.value !== marked) throw new Error("Redo did not restore bold");',
+    '      start = editor.value.indexOf("still");',
+    '      editor.setSelectionRange(start, start + "still".length);',
+    '      editor.dispatchEvent(new KeyboardEvent("keydown", { key: "i", ctrlKey: true, bubbles: true, cancelable: true }));',
+    '      if (editor.value !== marked.replace("still", "*still*")) throw new Error("Italic shortcut did not splice the selection");',
     '      document.documentElement.setAttribute("data-prose-browser-result", encodeURIComponent(JSON.stringify(state)));',
     '    } catch (e) {',
     '      document.documentElement.setAttribute("data-prose-browser-result", encodeURIComponent(JSON.stringify({ problems: ["probe: " + e.message] })));',
@@ -145,7 +171,7 @@ async function main() {
         if (!state.bridgeLoaded) problems.push('Stage interaction bridge did not load');
         if (problems.length) throw new Error(problems.join('; '));
         const version = child.spawnSync(chrome.bin, ['--version'], { encoding: 'utf8' }).stdout.trim();
-        console.log('  ok   browser: starter Stage and bridge load under the exact CSP (' + version + ')');
+        console.log('  ok   browser: compatibility Stage, bridge, and Markdown emphasis with undo and redo under the exact CSP (' + version + ')');
         console.log('\n1/1 passed');
     } finally {
         await new Promise((resolve) => server.close(resolve));

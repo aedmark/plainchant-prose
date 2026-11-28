@@ -86,6 +86,12 @@
             rollback: function (operationIds) {
                 return invoke('rollback_book_operations', { authorityId: authorityId, operationIds: operationIds });
             },
+            reviewRecovery: function () {
+                return invoke('review_book_recovery', { authorityId: authorityId });
+            },
+            resolveRecovery: function (entries, restore) {
+                return invoke('resolve_book_recovery', { authorityId: authorityId, entries: entries, restore: restore });
+            },
             watch: function (onChange) {
                 const internals = runtime();
                 if (typeof internals.transformCallback !== 'function') {
@@ -117,7 +123,10 @@
     }
 
     root.ProseNativeFolders = Object.freeze({
-        available: function () { return Boolean(root.__TAURI_INTERNALS__); },
+        available: function () { return typeof root.__TAURI_INTERNALS__?.invoke === 'function'; },
+        saveWorkingCopy: function (name, bytes) {
+            return invoke('save_working_copy_zip', { name: name, data: bytesToBase64(bytes) });
+        },
         select: function (bookId) {
             return invoke('select_book_folder', { bookId: bookId }).then(function (grant) {
                 return grant ? adapter(bookId, grant) : null;

@@ -69,6 +69,78 @@
         return Object.freeze(out);
     }
 
+    function compareSnapshots(workingCopy, folder) {
+        const local = mapSnapshot(workingCopy, 'The working-copy snapshot');
+        const disk = mapSnapshot(folder, 'The folder snapshot');
+        const paths = new Set([...local.keys(), ...disk.keys()]);
+        const aliases = new Set(pathCollisions(paths).flatMap((pair) => [pair.first, pair.second]));
+        return Object.freeze(Array.from(paths).sort().map(function (path) {
+            const here = local.get(path);
+            const there = disk.get(path);
+            let status;
+            if (!here) status = 'folder-only';
+            else if (!there) status = 'working-copy-only';
+            else if (sameExact(here, there)) status = 'exact-match';
+            else if (sameContent(here, there)) status = 'line-endings';
+            else status = 'different';
+            return Object.freeze({ path: path, status: status, nameCollision: aliases.has(path) });
+        }));
+    }
+
+    function reviewRelink(baseline, workingCopy, folder) {
+        const previous = mapSnapshot(baseline, 'The last-synced snapshot');
+        const local = mapSnapshot(workingCopy, 'The working-copy snapshot');
+        const disk = mapSnapshot(folder, 'The folder snapshot');
+        const paths = new Set([...previous.keys(), ...local.keys(), ...disk.keys()]);
+        const aliases = new Set(pathCollisions(paths).flatMap((pair) => [pair.first, pair.second]));
+        const signature = (entry) => entry.kind + ':' + entry.exact;
+        const removed = new Set(baseline.filter((entry) => !disk.has(entry.path)).map(signature));
+        const added = new Set(folder.filter((entry) => !previous.has(entry.path)).map(signature));
+        return Object.freeze(Array.from(paths).sort().flatMap(function (path) {
+            const before = previous.get(path);
+            const here = local.get(path);
+            const there = disk.get(path);
+            const alias = aliases.has(path);
+            const possibleRename = (before && !there && added.has(signature(before))) ||
+                (!before && there && removed.has(signature(there)));
+            const rel = (entry) => !entry ? 'missing' : !before ? 'added'
+                : sameExact(before, entry) ? 'unchanged' : sameContent(before, entry) ? 'line-endings' : 'changed';
+            if (!alias && before && sameExact(before, here) && sameExact(before, there)) return [];
+            const row = { path: path, workingCopy: rel(here), folder: rel(there), choice: null };
+            if (alias || possibleRename) {
+                row.blocker = alias ? 'filename-collision' : 'possible-rename';
+            } else if ((!here && !there) || sameContent(here, there)) {
+                row.choice = 'accept';
+            } else if (here && (!there || (before && sameContent(before, there) && !sameContent(before, here)))) {
+                row.choice = 'write';
+            } else {
+                row.choice = 'load';
+            }
+            if (row.choice === 'write') {
+                const nativeText = path === 'book.txt' || path.toLowerCase().endsWith('.md');
+                const nativePath = path === 'book.txt' || path.startsWith('research/') || (!path.includes('/') && nativeText);
+                // A stored representation must round-trip through the current native descriptor before it can be written.
+                if (!nativePath || nativeText !== (here.kind === 'text')) {
+                    row.choice = null;
+                    row.blocker = 'file-representation';
+                }
+            }
+            if (row.choice === 'load' && path !== 'book.txt' && !path.startsWith('research/') && !path.endsWith('.md')) {
+                row.choice = null;
+                row.blocker = 'file-representation';
+            }
+            if (row.choice === 'write' && before && !there && path !== 'book.txt') row.alternate = 'remove-local';
+            return [Object.freeze(row)];
+        }));
+    }
+
+    function sameSnapshot(left, right) {
+        const source = mapSnapshot(left, 'The source snapshot');
+        const entries = mapSnapshot(right, 'The comparison snapshot');
+        return source.size === entries.size && Array.from(source.values()).every((entry) => sameExact(entry, entries.get(entry.path)) &&
+            entry.canonical === entries.get(entry.path).canonical);
+    }
+
     function renameEvidence(baseline, disk) {
         const removed = Array.from(baseline.values()).filter(function (entry) { return !disk.has(entry.path); });
         const added = Array.from(disk.values()).filter(function (entry) { return !baseline.has(entry.path); });
@@ -187,7 +259,8 @@
         canonicalText: canonicalText, canon: canonicalText, newlineStyle: newlineStyle, diskText: diskText,
         validFingerprint: validFingerprint, validPath: validPath, validateEntry: validateEntry,
         sameContent: sameContent, sameExact: sameExact, pathCollisions: pathCollisions,
-        renameEvidence: renameEvidence, plan: plan, preflight: preflight, dirtyPaths: dirtyPaths,
+        renameEvidence: renameEvidence, plan: plan, compareSnapshots: compareSnapshots, reviewRelink: reviewRelink,
+        sameSnapshot: sameSnapshot, preflight: preflight, dirtyPaths: dirtyPaths,
         CONFLICT_CHOICES: CONFLICT_CHOICES
     });
 });

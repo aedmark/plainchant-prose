@@ -15,7 +15,7 @@ test('book archive: explicit browser transfer preserves manuscript bytes and res
 
 test('book archive: transfer admits only book.txt, chapters, and research paths', async () => {
     const index = { path: 'book.txt', kind: 'text', text: 'Title: B\n' };
-    const invalid = ['../one.md', '/one.md', 'C:/one.md', 'notes.txt', 'a\\one.md', 'research/../one.md'];
+    const invalid = ['../one.md', '/one.md', 'C:/one.md', 'notes.txt', 'one.MD', 'a\\one.md', 'research/../one.md'];
     for (const path of invalid) {
         let code = null;
         try { await BookArchive.build([index, { path: path, kind: 'text', text: 'x' }]); }

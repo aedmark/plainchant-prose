@@ -50,18 +50,21 @@
         });
     }
 
-    function snapshot(entries, cryptoApi) {
+    async function snapshot(entries, cryptoApi) {
         const list = Array.isArray(entries) ? entries : [];
-        if (list.length > 10000) return Promise.reject(problem('sync-too-many-files',
-            'A book folder contains more than 10,000 files.'));
-        return Promise.all(list.map(function (entry) { return fingerprint(entry, cryptoApi); })).then(function (items) {
-            const seen = new Set();
-            items.forEach(function (item) {
+        if (list.length > 10000) throw problem('sync-too-many-files', 'A book folder contains more than 10,000 files.');
+        const items = [];
+        const seen = new Set();
+        // Bound concurrent byte allocations for large research files.
+        for (let offset = 0; offset < list.length; offset += 2) {
+            const batch = await Promise.all(list.slice(offset, offset + 2).map((entry) => fingerprint(entry, cryptoApi)));
+            for (const item of batch) {
                 if (seen.has(item.path)) throw problem('sync-path-duplicate', 'A folder snapshot repeats a path.');
                 seen.add(item.path);
-            });
-            return Object.freeze(items.slice().sort(function (a, b) { return a.path.localeCompare(b.path); }));
-        });
+                items.push(item);
+            }
+        }
+        return Object.freeze(items.sort((a, b) => a.path.localeCompare(b.path)));
     }
 
     function localEntries(files) {
@@ -70,6 +73,13 @@
                 ? { path: file.path, kind: 'text', text: file.text }
                 : { path: file.path, kind: 'binary', blob: file.blob };
         });
+    }
+
+    async function compareSavedBook(db, bookId, diskEntries) {
+        const saved = await Store.loadBook(db, bookId);
+        if (!saved || saved.book.deletedAt != null) throw problem('book-missing', 'The saved working copy is unavailable.');
+        const workingCopy = await snapshot(localEntries(saved.files), root.crypto);
+        return Object.freeze({ revision: saved.book.revision, rows: FileSync.compareSnapshots(workingCopy, diskEntries) });
     }
 
     function dataByPath(entries) {
@@ -129,6 +139,150 @@
         let status = 'closed';
         let lastPlan = null;
         let claimed = false;
+        let reviewed = null;
+        let reviewedSetup = null;
+        let reviewedRecovery = null;
+
+        async function readReviewState() {
+            requireBoundary();
+            const [book, savedLink, diskEntries, intents] = await Promise.all([
+                Store.loadBook(db, bookId), Store.loadFolderLink(db, bookId), adapter.scan(), Store.loadBookIntents(db, bookId)
+            ]);
+            if (!book || book.book.deletedAt != null) throw problem('book-missing', 'The saved working copy is unavailable.');
+            const recovery = hasFolderRecovery(diskEntries);
+            if (!recovery && !diskEntries.some((entry) => entry.path === 'book.txt' && entry.kind === 'text')) {
+                throw problem('folder-index-missing', 'Choose a folder containing book.txt.');
+            }
+            if (!diskEntries.every(FileSync.validateEntry)) {
+                throw problem('sync-entry-invalid', 'The folder scan contains an invalid fingerprint descriptor.');
+            }
+            const [localSnapshot, diskSnapshot] = await Promise.all([
+                snapshot(localEntries(book.files), cryptoApi), snapshot(diskEntries, cryptoApi)
+            ]);
+            const editorPending = hasEditorPending() || intents.length > 0 ||
+                root.localStorage.getItem(root.BookRecovery.key(bookId)) !== null;
+            return { book, diskEntries, localSnapshot, diskSnapshot, baseline: savedLink?.fingerprints || [], recovery, editorPending };
+        }
+
+        function hasFolderRecovery(entries) {
+            return entries.warnings?.some((warning) => warning.code === 'folder-recovery-pending') || false;
+        }
+
+        function reviewIsCurrent(previous, current) {
+            return !current.editorPending && previous.recovery === current.recovery &&
+                previous.revision === current.book.book.revision &&
+                FileSync.sameSnapshot(previous.baseline, current.baseline) &&
+                FileSync.sameSnapshot(previous.localSnapshot, current.localSnapshot) &&
+                FileSync.sameSnapshot(previous.diskSnapshot, current.diskSnapshot);
+        }
+
+        function reviewedCopies(current) {
+            return { baseline: current.baseline, localSnapshot: current.localSnapshot, diskSnapshot: current.diskSnapshot,
+                revision: current.book.book.revision, recovery: current.recovery, editorPending: current.editorPending };
+        }
+
+        async function readRecoveryState() {
+            const [current, entries] = await Promise.all([readReviewState(), adapter.reviewRecovery()]);
+            const disk = dataByPath(current.diskSnapshot);
+            if (!current.recovery || !entries.length ||
+                entries.some((entry) => (disk.get(entry.path)?.exact || null) !== entry.currentExact)) {
+                throw problem('folder-recovery-stale', 'The folder recovery state changed.');
+            }
+            const baseline = dataByPath(current.baseline);
+            const finish = !current.editorPending && entries.every((entry) =>
+                entry.currentExact === entry.afterExact || entry.currentExact === entry.beforeExact) &&
+                FileSync.compareSnapshots(current.localSnapshot, current.diskSnapshot).every((row) =>
+                    !row.nameCollision && (row.status === 'exact-match' || row.status === 'line-endings'));
+            const restore = !current.editorPending && entries.every((entry) => entry.beforeExact &&
+                baseline.get(entry.path)?.exact === entry.beforeExact && (entry.currentExact === entry.beforeExact ||
+                    (entry.currentExact === entry.afterExact && entry.backupMatches)));
+            return { current, entries, finish, restore };
+        }
+
+        async function reviewRecovery() {
+            reviewedRecovery = null;
+            const { current, entries, finish, restore } = await readRecoveryState();
+            reviewedRecovery = { ...reviewedCopies(current), entries };
+            return { finish, restore, pending: current.editorPending, entries: entries.map((entry) => ({
+                path: entry.path, state: entry.currentExact === entry.beforeExact ? 'before'
+                    : entry.currentExact === entry.afterExact ? 'after' : 'changed'
+            })) };
+        }
+
+        async function resolveRecovery(mode) {
+            const previous = reviewedRecovery;
+            reviewedRecovery = null;
+            if (!claimed || !previous || previous.editorPending || !['restore', 'finish'].includes(mode)) {
+                throw problem('folder-recovery-stale', 'Review the pending folder operations again.');
+            }
+            const { current, entries, finish, restore } = await readRecoveryState();
+            if (!reviewIsCurrent(previous, current) || JSON.stringify(entries) !== JSON.stringify(previous.entries)) {
+                throw problem('folder-recovery-stale', 'A reviewed file or recovery record changed.');
+            }
+            if (mode === 'finish' && finish) {
+                if (current.baseline.length) await saveLink(current.diskSnapshot);
+                else link = await Store.establishFolderBaseline(db, linkRecord(current.diskSnapshot), previous.revision);
+            } else if (mode !== 'restore' || !restore) {
+                throw problem('folder-recovery-blocked', 'The recovered files do not meet the required checks.');
+            }
+            await adapter.resolveRecovery(entries, mode === 'restore');
+        }
+
+        async function reviewSetup() {
+            reviewedSetup = null;
+            const current = await readReviewState();
+            if (current.baseline.length) throw problem('folder-review-stale', 'This book already has a sync baseline.');
+            const rows = FileSync.compareSnapshots(current.localSnapshot, current.diskSnapshot);
+            const matches = rows.every((row) => !row.nameCollision && ['exact-match', 'line-endings'].includes(row.status));
+            reviewedSetup = { ...reviewedCopies(current), matches };
+            return Object.freeze({ revision: reviewedSetup.revision, rows, matches,
+                recovery: current.recovery, pending: current.editorPending });
+        }
+
+        async function establishBaseline() {
+            const previous = reviewedSetup;
+            reviewedSetup = null;
+            if (!claimed || !previous?.matches || previous.editorPending || previous.recovery) {
+                throw problem('folder-review-incomplete', 'Review matching copies and resolve recovery before saving the baseline.');
+            }
+            const current = await readReviewState();
+            if (!reviewIsCurrent(previous, current)) {
+                throw problem('folder-review-stale', 'The book or folder changed. Open a fresh setup review.');
+            }
+            link = await Store.establishFolderBaseline(db, linkRecord(current.diskSnapshot), previous.revision);
+            return link;
+        }
+
+        async function reviewRelink() {
+            reviewed = null;
+            const current = await readReviewState();
+            if (!current.baseline.length) throw problem('folder-baseline-missing', 'This book has no saved sync baseline.');
+            const rows = FileSync.reviewRelink(current.baseline, current.localSnapshot, current.diskSnapshot);
+            reviewed = { ...reviewedCopies(current), rows };
+            return Object.freeze({ revision: current.book.book.revision, rows, recovery: current.recovery,
+                editorPending: current.editorPending });
+        }
+
+        async function approvedRelink(approval) {
+            const previous = reviewed;
+            reviewed = null;
+            if (!claimed || !previous || approval?.baseline !== true || !(approval.choices instanceof Map) ||
+                previous.recovery || previous.editorPending || approval.choices.size !== previous.rows.length ||
+                previous.rows.some((row) => {
+                    const selected = approval.choices.get(row.path);
+                    return !row.choice || !selected || (selected !== row.choice && selected !== row.alternate);
+                })) {
+                throw problem('folder-review-incomplete', 'Approve the baseline and resolve every difference before applying.');
+            }
+            const current = await readReviewState();
+            if (!reviewIsCurrent(previous, current)) {
+                throw problem('folder-review-stale', 'The book or folder changed. Open a fresh relink review.');
+            }
+            const disk = dataByPath(current.diskSnapshot);
+            const actions = previous.rows.map((row) => ({ type: approval.choices.get(row.path), path: row.path,
+                expectedExact: disk.get(row.path)?.exact || null })).filter((action) => action.type !== 'accept');
+            return { ...current, state: { plan: { actions }, status: 'ready' } };
+        }
 
         function publicState() {
             return Object.freeze({ status: status, bookId: bookId, linked: Boolean(link), plan: lastPlan });
@@ -179,7 +333,7 @@
             });
         }
 
-        function writeAction(action, localData) {
+        function writeAction(action, localData, verifyWrite) {
             return preflight(action).then(function (previous) {
                 const file = localData.get(action.path);
                 if (!file) throw problem('sync-local-file-missing', 'The working-copy file disappeared before synchronization.');
@@ -187,93 +341,125 @@
                     ? { path: file.path, kind: 'text', text: FileSync.diskText(file.text,
                         previous && previous.kind === 'text' ? previous.text : '') }
                     : { path: file.path, kind: 'binary', blob: file.blob };
-                return adapter.writeAtomic(action.path, payload, action.expectedExact);
+                if (!verifyWrite) return adapter.writeAtomic(action.path, payload, action.expectedExact);
+                return fingerprint(payload, cryptoApi).then(async function (mark) {
+                    const receipt = await adapter.writeAtomic(action.path, payload, action.expectedExact);
+                    return { mark, receipt };
+                });
             });
         }
 
-        function saveLink(fingerprints) {
-            link = { bookId: bookId, displayName: String(adapter.displayName || 'Linked book folder').slice(0, 1000),
+        function linkRecord(fingerprints) {
+            return { bookId: bookId, displayName: String(adapter.displayName || 'Linked book folder').slice(0, 1000),
                 platform: String(adapter.platform || 'desktop').slice(0, 100), fingerprints: fingerprints };
-            return Store.putFolderLink(db, link);
+        }
+
+        async function saveLink(fingerprints) {
+            const nextLink = linkRecord(fingerprints);
+            await Store.putFolderLink(db, nextLink);
+            link = nextLink;
         }
 
         function inspect() {
             return inspectDetails().then(function (result) { return result.state; });
         }
 
-        function sync() {
+        async function applySync(details) {
+            const result = await details;
+            if (!result.state.plan || result.state.plan.blocked || result.state.status === 'editor-pending') return result.state;
+            const writes = result.state.plan.actions.filter((action) => action.type === 'write');
+            const loads = result.state.plan.actions.filter((action) => action.type === 'load');
+            const removePaths = result.state.plan.actions.filter((action) => action.type === 'remove-local').map((action) => action.path);
+            const localData = dataByPath(localEntries(result.book.files));
+            const diskData = dataByPath(result.diskEntries);
+            const reviewedApply = Boolean(result.baseline);
+            const expectedDisk = dataByPath(result.diskSnapshot);
+            const expectedLocal = dataByPath(result.localSnapshot);
             const pendingOperations = [];
-            function rememberOperations(receipt) {
-                if (receipt && typeof receipt.operationId === 'string') pendingOperations.push(receipt.operationId);
-                if (receipt && Array.isArray(receipt.operationIds)) receipt.operationIds.forEach(function (id) {
-                    if (typeof id === 'string') pendingOperations.push(id);
-                });
-                return receipt;
-            }
-            return inspectDetails().then(function (result) {
-                if (!result.state.plan || result.state.plan.blocked || result.state.status === 'editor-pending') return result.state;
-                const writes = result.state.plan.actions.filter(function (action) { return action.type === 'write'; });
-                const loads = result.state.plan.actions.filter(function (action) { return action.type === 'load'; });
-                const localData = dataByPath(localEntries(result.book.files));
-                const diskData = dataByPath(result.diskEntries);
-
-                // Every preflight completes before the first disk mutation. P1-07 repeats the expected fingerprint
-                // inside each native command so a change between this check and replacement is also refused.
-                return Promise.all(writes.map(preflight)).then(function () {
-                    status = 'syncing';
-                    let chain = Promise.resolve();
-                    writes.forEach(function (action) {
-                        chain = chain.then(function () { return writeAction(action, localData); }).then(rememberOperations);
-                    });
-                    return chain;
-                }).then(function () {
-                    if (!loads.length) return result.book;
-                    return Store.createBookVersion(db, { id: makeId(), bookId: bookId, takenAt: now(),
-                        revision: result.book.book.revision }).then(function () {
-                            return Promise.all(loads.map(function (action) {
-                                const scanned = diskData.get(action.path);
-                                if (scanned && (scanned.text !== undefined || scanned.bytes !== undefined || scanned.blob)) {
-                                    return Promise.resolve(storedFile(bookId, scanned, cryptoApi));
-                                }
-                                return adapter.read(action.path, action.expectedExact).then(function (entry) {
-                                    return fingerprint(entry, cryptoApi).then(function (mark) {
-                                        const check = FileSync.preflight(action.expectedExact, mark);
-                                        if (!check.ok) throw problem('folder-changed-before-read',
-                                            'The folder changed before Prose could load ' + action.path + '.');
-                                        return storedFile(bookId, entry, cryptoApi);
-                                    });
-                                });
-                            }));
-                        }).then(function (files) {
-                            return Store.applyBookChange(db, { bookId: bookId,
-                                expectedRevision: result.book.book.revision,
-                                now: Math.max(now(), result.book.book.updatedAt), putFiles: files, removePaths: [] });
-                        }).then(function () { return Store.loadBook(db, bookId); });
-                }).then(function () {
-                    return Promise.all([Store.loadBook(db, bookId), adapter.scan()]);
-                }).then(function (values) {
-                    const finalBook = values[0];
-                    const finalEntries = values[1];
-                    return Promise.all([snapshot(localEntries(finalBook.files), cryptoApi),
-                        snapshot(finalEntries, cryptoApi)]);
-                }).then(function (marks) {
-                    const settled = FileSync.plan({ baseline: marks[1], local: marks[0], disk: marks[1] });
-                    if (settled.status !== 'synchronized') throw problem('folder-changed-after-sync',
-                        'The folder changed before synchronization could record its final snapshot.');
-                    return saveLink(marks[1]);
-                }).then(function () {
-                    if (pendingOperations.length && typeof adapter.finalize === 'function') {
-                        return adapter.finalize(pendingOperations);
+            try {
+                // Native commands also repeat exact preflights inside the selected-root boundary.
+                for (const action of writes) await preflight(action);
+                const files = [];
+                for (const action of loads) {
+                    const scanned = diskData.get(action.path);
+                    const entry = scanned && (scanned.text !== undefined || scanned.bytes !== undefined || scanned.blob)
+                        ? scanned : await adapter.read(action.path, action.expectedExact);
+                    const mark = entry && await fingerprint(entry, cryptoApi);
+                    if (!FileSync.preflight(action.expectedExact, mark).ok) {
+                        throw problem('folder-changed-before-read', 'The folder changed before Prose could load a file.');
                     }
-                }).then(function () {
-                    status = 'synchronized';
-                    return publicState();
-                }).catch(function (error) {
-                    status = error && ['folder-changed-before-write', 'folder-changed-after-sync'].includes(error.code)
-                        ? 'paused' : 'sync-failed';
-                    throw error;
-                });
-            });
+                    files.push(await storedFile(bookId, entry, cryptoApi));
+                    expectedLocal.set(action.path, mark);
+                }
+                if (reviewedApply) {
+                    const verified = await adapter.scan();
+                    if (hasFolderRecovery(verified) ||
+                        !FileSync.sameSnapshot(result.diskSnapshot, await snapshot(verified, cryptoApi))) {
+                        throw problem('folder-review-stale', 'The folder changed while Prose checked the review.');
+                    }
+                }
+                const revision = result.book.book.revision;
+                const updatedAt = Math.max(now(), result.book.book.updatedAt);
+                const updatesLocal = files.length > 0 || removePaths.length > 0;
+                if (updatesLocal) {
+                    const next = dataByPath(result.book.files);
+                    const removesChapter = removePaths.some((path) => next.get(path)?.role === 'chapter');
+                    for (const path of removePaths) {
+                        next.delete(path);
+                        expectedLocal.delete(path);
+                    }
+                    for (const file of files) next.set(file.path, { ...file, revision: revision + 1, updatedAt });
+                    const valid = root.StoreSchema.validateSnapshot(result.book.book, Array.from(next.values()));
+                    if (!valid.ok) throw problem(valid.code, valid.message);
+                    if (removesChapter) {
+                        const removed = new Set(removePaths);
+                        if (root.BookIndex.read(next.get('book.txt').text).chapterEntries.some((entry) => removed.has(entry.path))) {
+                            throw problem('book-index-references-removed-file', 'The book index still lists a deleted chapter.');
+                        }
+                    }
+                    if (result.book.files.some((file) => file.role === 'chapter') &&
+                        !Array.from(next.values()).some((file) => file.role === 'chapter')) {
+                        throw problem('book-last-chapter', 'The last durable chapter cannot be removed.');
+                    }
+                    await Store.createBookVersion(db, { id: makeId(), bookId, takenAt: now(), revision });
+                }
+                status = 'syncing';
+                for (const action of writes) {
+                    const written = await writeAction(action, localData, reviewedApply);
+                    const receipt = reviewedApply ? written.receipt : written;
+                    if (reviewedApply) expectedDisk.set(action.path, written.mark);
+                    if (typeof receipt?.operationId === 'string') pendingOperations.push(receipt.operationId);
+                    if (Array.isArray(receipt?.operationIds)) {
+                        pendingOperations.push(...receipt.operationIds.filter((id) => typeof id === 'string'));
+                    }
+                }
+                if (updatesLocal) {
+                    await Store.applyBookChange(db, { bookId, expectedRevision: revision,
+                        now: updatedAt, putFiles: files, removePaths });
+                }
+                const [finalBook, finalEntries] = await Promise.all([Store.loadBook(db, bookId), adapter.scan()]);
+                if (!finalBook) throw problem('book-missing', 'The saved working copy is unavailable.');
+                const [finalLocal, finalDisk] = await Promise.all([
+                    snapshot(localEntries(finalBook.files), cryptoApi), snapshot(finalEntries, cryptoApi)
+                ]);
+                const unexpected = reviewedApply && (finalBook.book.deletedAt != null ||
+                    finalBook.book.revision !== revision + Number(updatesLocal) ||
+                    (hasFolderRecovery(finalEntries) && !pendingOperations.length) ||
+                    !FileSync.sameSnapshot(Array.from(expectedLocal.values()), finalLocal) ||
+                    !FileSync.sameSnapshot(Array.from(expectedDisk.values()), finalDisk));
+                const settled = FileSync.plan({ baseline: finalDisk, local: finalLocal, disk: finalDisk });
+                if (unexpected || settled.status !== 'synchronized') {
+                    throw problem('folder-changed-after-sync', 'The folder changed before synchronization could record its final snapshot.');
+                }
+                await saveLink(finalDisk);
+                if (pendingOperations.length && typeof adapter.finalize === 'function') await adapter.finalize(pendingOperations);
+                status = 'synchronized';
+                return publicState();
+            } catch (error) {
+                status = ['folder-changed-before-read', 'folder-changed-before-write', 'folder-changed-after-sync'].includes(error?.code)
+                    ? 'paused' : 'sync-failed';
+                throw error;
+            }
         }
 
         function open() {
@@ -289,12 +475,16 @@
             if (claimed) registry.release(adapter.authorityId, bookId);
             claimed = false;
             link = null;
+            reviewed = reviewedSetup = reviewedRecovery = null;
             status = 'unlinked';
             return publicState();
         }
 
-        return Object.freeze({ open: open, inspect: inspect, sync: sync, state: publicState, unlink: unlink });
+        return Object.freeze({ open: open, inspect: inspect, sync: () => applySync(inspectDetails()),
+            reviewSetup, establishBaseline, reviewRelink, applyRelink: (approval) => applySync(approvedRelink(approval)),
+            reviewRecovery, resolveRecovery, state: publicState, unlink: unlink });
     }
 
-    return Object.freeze({ fingerprint: fingerprint, snapshot: snapshot, createRegistry: createRegistry, create: create });
+    return Object.freeze({ fingerprint: fingerprint, snapshot: snapshot, createRegistry: createRegistry, create: create,
+        compareSavedBook: compareSavedBook });
 });

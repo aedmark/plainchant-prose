@@ -168,6 +168,7 @@ test('structure: the Export dialog offers a whole-project .zip built by zip.js',
 test('structure: Prose folder sync keeps authority in memory and browser transfer is explicit', () => {
     const order = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1]);
     assert.ok(order.indexOf('src/book-archive.js') > order.indexOf('src/zip.js'));
+    assert.ok(order.indexOf('src/book-archive.js') > order.indexOf('src/epub.js'));
     assert.ok(order.indexOf('src/book-archive.js') < order.indexOf('src/app/core.js'));
     const sync = readRoot('src/app/book-sync.js');
     ['showDirectoryPicker', 'FileSystemDirectoryHandle', 'permissionToken', 'rootPath'].forEach((needle) => {
@@ -263,7 +264,8 @@ test('desktop: book folders use opaque dialog authority, confined commands, and 
     ['open_project_folder', 'open_project_folder_at', 'use_project_folder', 'save_project_folder', 'TcpListener']
         .forEach((needle) => assert.excludes(main, needle));
     ['select_book_folder', 'scan_book_folder', 'read_book_entry', 'write_book_entry', 'delete_book_entry',
-        'move_book_entry', 'finalize_book_operations', 'rollback_book_operations', 'start_book_folder_watch',
+        'move_book_entry', 'finalize_book_operations', 'rollback_book_operations', 'review_book_recovery',
+        'resolve_book_recovery', 'save_working_copy_zip', 'start_book_folder_watch',
         'stop_book_folder_watch', 'release_book_folder'].forEach((needle) => assert.includes(main, needle));
     ['openat2', 'ResolveFlags::BENEATH', 'ResolveFlags::NO_SYMLINKS', 'folder-changed-before-write',
         '.plainchant-prose-recovery', 'unicode_normalization', 'Duration::from_millis(250)']
@@ -326,7 +328,7 @@ test('structure: Plainchant Prose owns every application, storage, cache, packag
     assert.deepEqual([manifest.name, manifest.short_name, pkg.name, conf.productName, conf.identifier],
         ['Plainchant Prose', 'Prose', 'plainchant-prose', 'Plainchant Prose', 'io.plainchant.prose']);
     assert.includes(readRoot('src/store.js'), "'plainchant_prose'");
-    assert.includes(readRoot('sw.js'), "'plainchant-prose-v1'");
+    assert.includes(readRoot('sw.js'), "'plainchant-prose-v2'");
     assert.includes(readRoot('src/app/settings.js'), "'plainchant_prose_settings'");
     assert.includes(readRoot('src/app/persistence.js'), "'plainchant_prose_emergency'");
 });
@@ -362,7 +364,7 @@ function runServiceWorker(network) {
     const Sync = { resolve: lift, reject: (e) => settle(false, e), all: (list) => { const out = []; list.forEach((p, i) => lift(p).then((v) => { out[i] = v; })); return lift(out); } };
     const handlers = {}, opened = [], fetched = [], added = [];
     const origin = 'http://localhost:8081';
-    const store = { 'plainchant-prose-v0': {}, 'plainchant-prose-v1': { [origin + '/app.html']: 'cached app' }, 'plainchant-web-v1': { [origin + '/app.html']: 'web app', [origin + '/missing.js']: 'web file' }, 'other-app': {} };
+    const store = { 'plainchant-prose-v1': {}, 'plainchant-prose-v2': { [origin + '/app.html']: 'cached app' }, 'plainchant-web-v1': { [origin + '/app.html']: 'web app', [origin + '/missing.js']: 'web file' }, 'other-app': {} };
     const caches = {
         keys: () => Sync.resolve(Object.keys(store)),
         delete: (k) => { delete store[k]; return Sync.resolve(true); },
@@ -389,10 +391,10 @@ function runServiceWorker(network) {
 test('offline: the service worker touches only Prose\'s own caches, so an app on the same origin keeps its cache', () => {
     const sw = runServiceWorker((url) => { throw new Error('no network in this test: ' + url); });
     sw.handlers.activate({ waitUntil: () => {} });
-    assert.deepEqual(Object.keys(sw.store).sort(), ['other-app', 'plainchant-prose-v1', 'plainchant-web-v1'], 'only an old Prose cache is deleted');
+    assert.deepEqual(Object.keys(sw.store).sort(), ['other-app', 'plainchant-prose-v2', 'plainchant-web-v1'], 'only an old Prose cache is deleted');
     const offline = runServiceWorker(() => offline.Sync.reject(new Error('offline')));
     assert.equal(offline.get(offline.origin + '/missing.js').answer, 'network error', 'a miss offline is not answered from another app\'s cache');
-    assert.ok(offline.opened.every((k) => k === 'plainchant-prose-v1'), offline.opened.join());
+    assert.ok(offline.opened.every((k) => k === 'plainchant-prose-v2'), offline.opened.join());
 });
 
 test('offline: app files come from the network first and refresh the cache, so an update shows on the next load', () => {
@@ -402,10 +404,10 @@ test('offline: app files come from the network first and refresh the cache, so a
     assert.ok(r.intercepted);
     assert.equal(r.answer, fresh, 'online, the network answers even though a cached copy exists');
     assert.deepEqual(sw.fetched[0], [sw.origin + '/app.html?fresh=2#top', { cache: 'no-cache', credentials: 'same-origin' }], 'revalidated past the browser\'s HTTP cache');
-    assert.deepEqual(sw.store['plainchant-prose-v1'][sw.origin + '/app.html'], { ok: true, body: 'new app (copy)' }, 'the stored copy is refreshed, keyed without the query');
+    assert.deepEqual(sw.store['plainchant-prose-v2'][sw.origin + '/app.html'], { ok: true, body: 'new app (copy)' }, 'the stored copy is refreshed, keyed without the query');
     assert.equal(sw.store['plainchant-web-v1'][sw.origin + '/app.html'], 'web app', 'another app\'s cache is untouched');
     assert.equal(sw.get(sw.origin + '/missing.js').answer.status, 404, 'a 404 passes through');
-    assert.equal(sw.store['plainchant-prose-v1'][sw.origin + '/missing.js'], undefined);
+    assert.equal(sw.store['plainchant-prose-v2'][sw.origin + '/missing.js'], undefined);
     assert.equal(sw.get('https://fonts.example.org/a.woff2').intercepted, false, 'other origins are not handled');
     assert.equal(sw.get(sw.origin + '/app.html', 'POST').intercepted, false);
     const offline = runServiceWorker(() => offline.Sync.reject(new Error('offline')));

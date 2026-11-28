@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'plainchant-prose-';
-const CACHE_NAME = 'plainchant-prose-v1';
+const CACHE_NAME = 'plainchant-prose-v2';
 const APP_FILES = [
     './',
     'index.html',
@@ -28,6 +28,9 @@ const APP_FILES = [
     'src/finding.js',
     'src/zip.js',
     'src/book-archive.js',
+    'src/book-index.js',
+    'src/splice.js',
+    'src/prose.js',
     'src/imagelib.js',
     'src/hints.js',
     'src/projectlink.js',
@@ -58,6 +61,11 @@ const APP_FILES = [
     'src/app/assets.js',
     'src/app/dialogs.js',
     'src/app/library-ui.js',
+    'src/app/book-library-ui.js',
+    'src/app/book-editor-ui.js',
+    'src/app/book-hints-ui.js',
+    'src/app/book-preview-ui.js',
+    'src/app/book-folder-ui.js',
     'src/app/versions-ui.js',
     'src/app/settings.js',
     'src/app/typing.js',

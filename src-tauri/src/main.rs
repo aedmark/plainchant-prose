@@ -2,9 +2,10 @@
 
 mod native_books;
 
-use native_books::{decode_base64, FileDescriptor, FolderGrant, FolderScan, MoveReceipt, MutationReceipt,
-    NativeBookState, NativeError, ReadEntry};
+use native_books::{decode_base64, FolderGrant, FolderScan, MoveReceipt, MutationReceipt,
+    NativeBookState, NativeError, ReadEntry, RecoveryEntry};
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 
 #[tauri::command]
@@ -63,6 +64,17 @@ fn rollback_book_operations(authority_id: String, operation_ids: Vec<String>,
 }
 
 #[tauri::command]
+fn review_book_recovery(authority_id: String, state: tauri::State<NativeBookState>) -> Result<Vec<RecoveryEntry>, NativeError> {
+    state.review_recovery(&authority_id)
+}
+
+#[tauri::command]
+fn resolve_book_recovery(authority_id: String, entries: Vec<RecoveryEntry>, restore: bool,
+    state: tauri::State<NativeBookState>) -> Result<(), NativeError> {
+    state.resolve_recovery(&authority_id, &entries, restore)
+}
+
+#[tauri::command]
 fn start_book_folder_watch(app: tauri::AppHandle, authority_id: String,
     state: tauri::State<NativeBookState>) -> Result<u64, NativeError> {
     state.start_watch(app, &authority_id)
@@ -97,7 +109,7 @@ fn with_epub_extension(path: PathBuf) -> PathBuf {
     PathBuf::from(value)
 }
 
-// The EPUB handoff is unrelated to folder authority and retains its explicit Save dialog (P5-01, D-037).
+// The EPUB handoff is unrelated to folder authority and retains its explicit Save dialog (D-005).
 #[tauri::command]
 fn save_book_file(name: String, data: String) -> Result<Option<String>, String> {
     let bytes = decode_base64(&data).ok_or_else(|| "The book's data could not be read.".to_string())?;
@@ -109,9 +121,31 @@ fn save_book_file(name: String, data: String) -> Result<Option<String>, String> 
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
+#[tauri::command]
+fn save_working_copy_zip(name: String, data: String) -> Result<bool, String> {
+    const MAX_ZIP_BYTES: usize = 320 * 1024 * 1024;
+    if data.len() > MAX_ZIP_BYTES.div_ceil(3) * 4 { return Err("The working copy ZIP exceeds 320 MiB.".into()); }
+    let bytes = decode_base64(&data).filter(|bytes| bytes.len() <= MAX_ZIP_BYTES && bytes.starts_with(b"PK\x03\x04"))
+        .ok_or_else(|| "The working copy ZIP is invalid.".to_string())?;
+    let Some(mut path) = rfd::FileDialog::new().set_title("Save a Working Copy ZIP")
+        .set_file_name(plain_file_name(&name, "zip", "working-copy")).add_filter("Book ZIP", &["zip"]).save_file()
+        else { return Ok(false); };
+    if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("zip")) {
+        let mut name = path.into_os_string();
+        name.push(".zip");
+        path = PathBuf::from(name);
+    }
+    let mut output = fs::OpenOptions::new().write(true).create_new(true).open(&path)
+        .map_err(|_| "Choose a new filename for the working copy ZIP.".to_string())?;
+    output.write_all(&bytes).and_then(|_| output.sync_all())
+        .map_err(|_| "The working copy ZIP could not be saved completely.".to_string())?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use native_books::FileDescriptor;
 
     #[test]
     fn book_file_names_are_plain_and_end_in_epub() {
@@ -132,6 +166,7 @@ mod tests {
         serializable::<MutationReceipt>();
         serializable::<MoveReceipt>();
         serializable::<FileDescriptor>();
+        serializable::<RecoveryEntry>();
     }
 }
 
@@ -140,7 +175,8 @@ fn main() {
         .manage(NativeBookState::default())
         .invoke_handler(tauri::generate_handler![
             select_book_folder, scan_book_folder, read_book_entry, write_book_entry, delete_book_entry,
-            move_book_entry, finalize_book_operations, rollback_book_operations, start_book_folder_watch,
+            move_book_entry, finalize_book_operations, rollback_book_operations, review_book_recovery,
+            resolve_book_recovery, save_working_copy_zip, start_book_folder_watch,
             stop_book_folder_watch, release_book_folder, save_book_file
         ])
         .build(tauri::generate_context!())

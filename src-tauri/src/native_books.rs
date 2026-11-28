@@ -14,7 +14,7 @@ use unicode_normalization::UnicodeNormalization;
 
 #[cfg(target_os = "linux")]
 use rustix::fs::{
-    mkdirat, openat, openat2, renameat_with, unlinkat, AtFlags, Mode, OFlags, RenameFlags,
+    mkdirat, openat, openat2, renameat_with, unlinkat, AtFlags, Dir, Mode, OFlags, RenameFlags,
     ResolveFlags,
 };
 
@@ -23,6 +23,7 @@ const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_RESEARCH_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TEXT_UTF16: usize = 5_242_880;
 const RECOVERY_DIR: &str = ".plainchant-prose-recovery";
+const MAX_JOURNAL_BYTES: u64 = 8192;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -136,6 +137,17 @@ struct RecoveryRecord {
     previous_existed: bool,
     previous_exact: Option<String>,
     resulting_exact: Option<String>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecoveryEntry {
+    operation_id: String,
+    path: String,
+    before_exact: Option<String>,
+    after_exact: Option<String>,
+    current_exact: Option<String>,
+    backup_matches: bool,
 }
 
 struct SelectedRoot {
@@ -534,6 +546,58 @@ impl NativeBookState {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn review_recovery(&self, authority_id: &str) -> NativeResult<Vec<RecoveryEntry>> {
+        let registry = self.inner.lock().map_err(|_| NativeError::new("native-state-poisoned", "Native folder state is unavailable."))?;
+        let selected = registry.by_authority.get(authority_id)
+            .ok_or_else(|| NativeError::new("folder-authority-invalid", "The folder grant is no longer active."))?;
+        review_recovery_files(selected)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn resolve_recovery(&self, authority_id: &str, expected: &[RecoveryEntry], restore: bool) -> NativeResult<()> {
+        let mut registry = self.inner.lock().map_err(|_| NativeError::new("native-state-poisoned", "Native folder state is unavailable."))?;
+        let selected = registry.by_authority.get_mut(authority_id)
+            .ok_or_else(|| NativeError::new("folder-authority-invalid", "The folder grant is no longer active."))?;
+        if expected.is_empty() || expected.len() > MAX_FILES || review_recovery_files(selected)? != expected {
+            return Err(NativeError::new("folder-recovery-stale", "The recovery files or their targets changed."));
+        }
+        if expected.iter().any(|entry| if restore {
+            entry.before_exact.is_none() || (entry.current_exact != entry.before_exact &&
+                (!entry.backup_matches || entry.current_exact != entry.after_exact))
+        } else {
+            entry.current_exact != entry.after_exact && entry.current_exact != entry.before_exact
+        }) {
+            return Err(NativeError::new("folder-recovery-blocked", "The files do not match the recovery images."));
+        }
+        // Reviewed entries have unique paths. Recheck each before replacing it to close the race with external edits.
+        for entry in expected.iter().rev() {
+            if restore && entry.current_exact != entry.before_exact {
+                let backup = read_review_file(&selected.root_file, &format!("{RECOVERY_DIR}/{}.bak", entry.operation_id), MAX_RESEARCH_BYTES)?
+                    .ok_or_else(|| NativeError::new("folder-recovery-stale", "The recovery backup disappeared."))?;
+                if Some(sha256(&backup)) != entry.before_exact {
+                    return Err(NativeError::new("folder-recovery-stale", "The recovery backup changed."));
+                }
+                confined_replace(selected, &entry.path, &backup, entry.current_exact.as_deref())?;
+            } else if current_recovery_fingerprint(selected, &entry.path)?.0 != entry.current_exact {
+                return Err(NativeError::new("folder-recovery-stale", "A managed file changed before finalization."));
+            }
+            remove_recovery(selected, &entry.operation_id)?;
+            selected.operations.remove(&entry.operation_id);
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn review_recovery(&self, _authority_id: &str) -> NativeResult<Vec<RecoveryEntry>> {
+        Err(NativeError::new("native-platform-unsupported", "Native book folders require Linux in version 0.1."))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn resolve_recovery(&self, _authority_id: &str, _expected: &[RecoveryEntry], _restore: bool) -> NativeResult<()> {
+        Err(NativeError::new("native-platform-unsupported", "Native book folders require Linux in version 0.1."))
+    }
+
     pub fn rollback(&self, authority_id: &str, operation_ids: &[String]) -> NativeResult<()> {
         let mut registry = self.inner.lock().map_err(|_| NativeError::new("native-state-poisoned", "Native folder state is unavailable."))?;
         let selected = registry.by_authority.get_mut(authority_id)
@@ -601,6 +665,93 @@ impl NativeBookState {
         selected.watcher = None;
         Ok(())
     }
+}
+
+#[cfg(target_os = "linux")]
+fn review_open(root: &File, path: &str, flags: OFlags) -> NativeResult<Option<OwnedFd>> {
+    match openat2(root, path, flags | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW, Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS) {
+        Ok(fd) => Ok(Some(fd)),
+        Err(error) if error == rustix::io::Errno::NOENT => Ok(None),
+        Err(_) => Err(NativeError::new("folder-recovery-invalid", "A recovery or managed entry could not be safely opened.")),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_review_file(root: &File, path: &str, limit: u64) -> NativeResult<Option<Vec<u8>>> {
+    let Some(fd) = review_open(root, path, OFlags::RDONLY)? else { return Ok(None); };
+    let file = File::from(fd);
+    let invalid = || NativeError::new("folder-recovery-invalid", "A recovery entry is unreadable or exceeds its limits.");
+    let meta = file.metadata().map_err(|_| invalid())?;
+    if !meta.is_file() || meta.len() > limit { return Err(invalid()); }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(|_| invalid())?;
+    if bytes.len() as u64 > limit { return Err(invalid()); }
+    Ok(Some(bytes))
+}
+
+#[cfg(target_os = "linux")]
+fn current_recovery_fingerprint(selected: &SelectedRoot, path: &str) -> NativeResult<(Option<String>, u64)> {
+    let bytes = read_review_file(&selected.root_file, path, MAX_RESEARCH_BYTES)?;
+    Ok((bytes.as_deref().map(sha256), bytes.map_or(0, |bytes| bytes.len() as u64)))
+}
+
+#[cfg(target_os = "linux")]
+fn valid_hex_id(value: &str, prefix: &str, digits: usize) -> bool {
+    value.strip_prefix(prefix).is_some_and(|suffix| suffix.len() == digits &&
+        suffix.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+}
+
+#[cfg(target_os = "linux")]
+fn review_recovery_files(selected: &SelectedRoot) -> NativeResult<Vec<RecoveryEntry>> {
+    let Some(dir) = review_open(&selected.root_file, RECOVERY_DIR, OFlags::RDONLY | OFlags::DIRECTORY)?
+        else { return Ok(Vec::new()); };
+    let invalid = || NativeError::new("folder-recovery-invalid", "The recovery folder contains incomplete or unrecognized records.");
+    let mut files = BTreeMap::<String, (bool, bool)>::new();
+    for item in Dir::read_from(&dir).map_err(|_| invalid())? {
+        let item = item.map_err(|_| invalid())?;
+        let name = item.file_name().to_str().map_err(|_| invalid())?;
+        if name == "." || name == ".." { continue; }
+        let (id, extension) = name.rsplit_once('.').ok_or_else(&invalid)?;
+        if !valid_hex_id(id, "operation-", 32) || !matches!(extension, "json" | "bak") { return Err(invalid()); }
+        let pair = files.entry(id.into()).or_default();
+        if extension == "json" { pair.0 = true; } else { pair.1 = true; }
+        if files.len() > MAX_FILES { return Err(invalid()); }
+    }
+    let mut paths = BTreeMap::new();
+    let mut entries = Vec::new();
+    let mut backup_bytes = 0;
+    let mut live_bytes = 0;
+    for (id, (has_journal, has_backup)) in files {
+        if !has_journal { return Err(invalid()); }
+        let bytes = read_review_file(&selected.root_file, &format!("{RECOVERY_DIR}/{id}.json"), MAX_JOURNAL_BYTES)?
+            .ok_or_else(&invalid)?;
+        let record: RecoveryRecord = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        if record.operation_id != id || record.previous_existed != record.previous_exact.is_some() ||
+            (record.previous_exact.is_none() && record.resulting_exact.is_none()) ||
+            [record.previous_exact.as_deref(), record.resulting_exact.as_deref()].into_iter().flatten()
+                .any(|exact| !valid_hex_id(exact, "sha256:", 64)) ||
+            record.path.split('/').any(|part| part.is_empty() || part == "." || part == "..") ||
+            validate_relative_path(&record.path).is_err() || paths.insert(collision_key(&record.path), ()).is_some() ||
+            (has_backup && !record.previous_existed) {
+            return Err(invalid());
+        }
+        let backup_matches = if has_backup {
+            let backup = read_review_file(&selected.root_file, &format!("{RECOVERY_DIR}/{id}.bak"), MAX_RESEARCH_BYTES)?
+                .ok_or_else(&invalid)?;
+            backup_bytes += backup.len() as u64;
+            if backup_bytes > MAX_TOTAL_BYTES { return Err(invalid()); }
+            Some(sha256(&backup)) == record.previous_exact
+        } else { false };
+        let (current_exact, current_bytes) = current_recovery_fingerprint(selected, &record.path)?;
+        live_bytes += current_bytes;
+        if live_bytes > MAX_TOTAL_BYTES { return Err(invalid()); }
+        entries.push(RecoveryEntry {
+            operation_id: id, current_exact,
+            path: record.path, before_exact: record.previous_exact, after_exact: record.resulting_exact, backup_matches,
+        });
+    }
+    Ok(entries)
 }
 
 #[cfg(target_os = "linux")]
@@ -847,6 +998,53 @@ mod tests {
         fs::write(dir.path().join("chapter.md"), "external").unwrap();
         assert_eq!(state.rollback(&grant.authority_id, &[second.operation_id]).unwrap_err().code,
             "folder-changed-before-rollback");
+    }
+
+    #[test]
+    fn restart_recovery_requires_current_review_and_intact_backup() {
+        let (dir, state, grant) = selected_book();
+        let old = sha256(b"One\r\nTwo\r\n");
+        let write = state.write(&grant.authority_id, "chapter.md", b"Changed\n", Some(&old)).unwrap();
+        drop(state);
+        let restarted = NativeBookState::default();
+        let grant = restarted.authorize_root("book-1", dir.path().to_path_buf()).unwrap();
+        let path = dir.path().join("chapter.md");
+        let backup = dir.path().join(RECOVERY_DIR).join(format!("{}.bak", write.operation_id));
+        let reviewed = restarted.review_recovery(&grant.authority_id).unwrap();
+        assert_eq!(reviewed.len(), 1);
+        assert_eq!(reviewed[0].before_exact.as_deref(), Some(old.as_str()));
+        assert!(reviewed[0].backup_matches);
+        fs::write(&path, "External edit").unwrap();
+        assert_eq!(restarted.resolve_recovery(&grant.authority_id, &reviewed, true).unwrap_err().code,
+            "folder-recovery-stale");
+        assert_eq!(fs::read(&path).unwrap(), b"External edit");
+        fs::write(&path, "Changed\n").unwrap();
+        fs::write(&backup, "Different backup").unwrap();
+        let tampered = restarted.review_recovery(&grant.authority_id).unwrap();
+        assert!(!tampered[0].backup_matches);
+        assert_eq!(restarted.resolve_recovery(&grant.authority_id, &tampered, true).unwrap_err().code,
+            "folder-recovery-blocked");
+        fs::write(&backup, "One\r\nTwo\r\n").unwrap();
+        restarted.resolve_recovery(&grant.authority_id, &reviewed, true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"One\r\nTwo\r\n");
+        assert!(restarted.review_recovery(&grant.authority_id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn recovery_retains_unknown_records_and_never_rolls_back_an_unanchored_creation() {
+        let (dir, state, grant) = selected_book();
+        state.write(&grant.authority_id, "new.md", b"Created", None).unwrap();
+        let records = state.review_recovery(&grant.authority_id).unwrap();
+        assert_eq!(state.resolve_recovery(&grant.authority_id, &records, true).unwrap_err().code,
+            "folder-recovery-blocked");
+        let unknown = dir.path().join(RECOVERY_DIR).join("unknown.json");
+        fs::write(&unknown, "{}").unwrap();
+        assert_eq!(state.review_recovery(&grant.authority_id).unwrap_err().code, "folder-recovery-invalid");
+        assert!(unknown.exists());
+        fs::remove_file(unknown).unwrap();
+        state.resolve_recovery(&grant.authority_id, &records, false).unwrap();
+        assert_eq!(fs::read(dir.path().join("new.md")).unwrap(), b"Created");
+        assert!(state.review_recovery(&grant.authority_id).unwrap().is_empty());
     }
 
     #[test]

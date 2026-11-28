@@ -8,6 +8,14 @@
     // fail when a shortcut listed here is removed or renamed.
     const GROUPS = [
         {
+            title: 'Book chapter',
+            items: [
+                { keys: ['Alt+Shift+N'], action: 'Insert an author note or wrap selected text', file: 'src/app/book-editor-ui.js', needle: "KeyN: 'note'" },
+                { keys: ['Alt+Shift+B'], action: 'Mark selected cut text as a boneyard', file: 'src/app/book-editor-ui.js', needle: "KeyB: 'boneyard'" },
+                { keys: ['Alt+Shift+S'], action: 'Insert a scene break on an empty line', file: 'src/app/book-editor-ui.js', needle: "KeyS: 'scene-break'" }
+            ]
+        },
+        {
             title: 'Anywhere',
             items: [
                 { keys: ['F1', 'Ctrl/Cmd+/'], action: 'Open this guide', file: 'src/app/help.js', needle: "e.key === 'F1'" },
@@ -24,6 +32,8 @@
         {
             title: 'Code editor',
             items: [
+                { keys: ['Ctrl/Cmd+B'], action: 'Add bold to selected chapter text', file: 'src/app/format-ui.js', needle: "key !== 'b'" },
+                { keys: ['Ctrl/Cmd+I'], action: 'Add italic to selected chapter text', file: 'src/app/format-ui.js', needle: "key !== 'i'" },
                 { keys: ['Tab'], action: 'Accept a suggestion, expand an abbreviation such as ul*3, or indent', file: 'src/app/typing.js', needle: "e.key === 'Tab'" },
                 { keys: ['Alt+Shift+F'], action: 'Format the open file', file: 'src/app/format-ui.js', needle: "e.code === 'KeyF'" },
                 { keys: ['Ctrl/Cmd+F'], action: 'Find in the file', file: 'src/app/find.js', needle: "key !== 'f' && key !== 'h'" },

@@ -25,6 +25,7 @@ revision. Nothing leaves the device, and no network resource is required.
 | Folder conflict rules | `src/filesync.js`, `src/app/book-sync.js` | `FileSync.plan`, `ProseBookSync.create` | Canonical text, Web Crypto fingerprints, IndexedDB, abstract native adapter |
 | Native book folders | `src/app/tauri-book-folder.js`, `src-tauri/src/native_books.rs` | `ProseNativeFolders.select`, narrow Tauri commands | Dialog authority, Linux-confined managed files, recovery journal, native watcher |
 | Browser book transfer | `src/book-archive.js` | `BookArchive.build`, `BookArchive.read` | Bounded explicit ZIP packages |
+| Book library and chapter editor | `src/app/book-library-ui.js`, `src/app/book-editor-ui.js` | File → Books | Archive import, `BookIndex.read`, Web Locks, exact chapter splices, and `ProsePersistence` |
 | EPUB handoff | `src/prose-xhtml.js`, `src/epub-handoff.js`, copied archive modules | `EpubHandoff.build` | Parsed book and source files |
 | IndexedDB rules and adapter | `src/store-schema.js`, `src/book-recovery.js`, `src/store.js`, `src/app/book-persistence.js` | `StoreSchema`, `BookRecovery`, `Store`, `ProsePersistence` | IndexedDB and emergency storage |
 | Browser application | `src/app/*.js` | `main.js` on `DOMContentLoaded` | All pure modules and browser APIs |
@@ -93,16 +94,23 @@ The parser returns source ranges and diagnostics. It does not mutate text or tou
 - `Prose.toHTML(chapter)` renders recognized printable nodes, contextually escapes all writer text, omits recognized
   notes and boneyards, and leaves ambiguous footnote references literal.
 
+`Prose.hintRanges(source, chapter)` derives delimiter ranges from parsed chapter nodes for the editor's colour hints.
+
 Both parse entry points return UTF-16 ranges, diagnostics, the observed newline style, and `exportBlocking`. The
 default per-file parser cap is 5,242,880 UTF-16 code units; callers may supply a lower tested cap at a trust boundary.
 No parser result is serialized over source.
+
+The first `P2-01` editor slice uses `Prose.planEmphasis` to return one range edit for selected text in a chapter
+title, section heading, paragraph, or quote (D-024). `src/app/format-ui.js` applies the edit through the textarea's
+shared undo path in the retained shell. The planner verifies the exact emphasis span against the chapter grammar.
 
 `P1-03` implements `src/book-index.js` as the sole `book.txt` grammar reader and `src/splice.js` as the strict range
 primitive. `Prose.parseBook` consumes `BookIndex.read` and adds folder-level missing, unreadable, and unlisted-file
 diagnostics. `BookIndex.reorder(source, index, orderedIds)` accepts one complete permutation of range identities and
 returns either one explicit order-span edit or a structured refusal. `Splice.apply(source, edits)` rejects invalid,
-overlapping, or same-start ranges before applying replacements from the end of the string. Neither module mutates
-source or touches an environment API.
+overlapping, or same-start ranges before applying replacements from the end of the string. `Splice.fromTextarea`
+maps a range in the browser's LF-normalized textarea value back to the original UTF-16 source. The range can be
+applied without normalizing line endings outside the edit. Neither module mutates source or touches an environment API.
 
 ## Interfaces and data flow
 
@@ -133,8 +141,8 @@ folder or IndexedDB files
 `P1-04` adopts version 3 of `plainchant_prose`. `src/store-schema.js` owns pure record validation, limits, exact
 file comparison, and error classification. `src/store.js` owns schema installation and IndexedDB transactions.
 `P1-05` adds pure emergency and retention rules in `src/book-recovery.js` and a callable multi-file browser session in
-`src/app/book-persistence.js`. The retained generic shell still calls the inherited adapter methods; the Prose editor
-adopts the session in `P2-01`.
+`src/app/book-persistence.js`. In `P2-01` the Books chapter editor uses this session. The inherited project editor
+continues to use the compatibility adapter.
 
 | Store | Key | Purpose |
 | --- | --- | --- |
@@ -177,6 +185,16 @@ stale record. A changed revision, pending multi-file intent, deleted book, missi
 database keeps the record and enters a named recovery state. No rule chooses a conflict winner. BroadcastChannel
 messages contain only a book identifier and revision; IndexedDB remains the source for another tab's content.
 
+The chapter editor acquires one origin-scoped Web Lock per book ID (D-026) before opening the writable session.
+Readers use saved snapshots. A session with an unresolved intent or recovery conflict keeps the chapter read-only.
+Done editing and navigation away from the book flush to IndexedDB before releasing ownership. Application contexts without Web Locks
+can open saved source for reading.
+
+The chapter textarea projects raw source to LF for display. Input is reduced to an edit anchored to the browser
+selection or caret and translated with `Splice.fromTextarea`. Newly inserted line breaks use the first LF or CRLF
+style in the chapter, with LF for new text without either. The editor checks that the resulting source projects to
+the browser's edited text before saving. Undo and redo use exact inverse ranges for the current chapter.
+
 An empty text file is valid content. File deletion requires an explicit removal path, and the store refuses a
 transition that removes the last durable chapter. Soft deletion writes `deletedAt` in a new revision. Thirty days is
 the guaranteed restore period; reaching the boundary changes the retention status to a warning and does not erase
@@ -204,7 +222,51 @@ and at most 10,000 bounded fingerprints. A restart therefore requires explicit r
 The Chromium and PWA boundary is `src/book-archive.js`, an explicit ZIP import or export rather than linked directory
 access (D-012). Packages contain exactly the book contract (`book.txt`, chapter `.md`, and `research/` descendants),
 cap entries at 10,000, cap one entry at 64 MiB, cap expanded content at 256 MiB, and reject unsafe or colliding paths.
-The retained generic studio UI has not adopted this Prose session; `P2-01` replaces that inherited workflow.
+The Books workspace (`P2-01`) reads these packages through `BookArchive.read` and passes validated file records to
+`Store.createBook` in one transaction. A fresh book ID keeps each import independent. The workspace loads the durable
+snapshot for read-only inspection, orders recognized chapters through `BookIndex.read`, and displays manuscript text
+through `textContent`. Edit chapter opens the writable working-copy session for Markdown chapters. The Books folder
+controls use `src/app/book-folder-ui.js` and the existing Tauri bridge to select, check, and release access (D-031).
+They surface scan warnings and keep live grants in memory. `Store.rememberFolderSelection` records display metadata
+in a transaction that preserves any existing synchronization baseline. Compare copies (`P2-01`, D-032) passes the
+fresh native descriptors and saved working-copy fingerprints to `FileSync.compareSnapshots`. It hashes stored
+files in bounded batches, displays relative paths and results, and labels the saved revision. Comparison keeps
+both sources and the baseline unchanged. Review relink (`P2-01`, D-033, D-035) reports how each copy differs from
+the saved baseline. Applying requires explicit approval and a choice for every row. It takes the per-book editor
+lock and consumes the in-memory review for that grant. It checks the exact saved revision, all three fingerprint
+sets, and both recovery boundaries, then repeats the folder scan after preflight reads. Native writes retain the
+normal newline and journal rules. Working-copy loads create a prior version. The coordinator verifies expected
+final fingerprints before persisting the baseline and finalizing its journals. **Set up sync** uses the same
+fresh-review check for canonically matching copies (D-036). It stores the exact and canonical folder fingerprints
+in a transaction guarded by the reviewed revision, the intent count, and the empty baseline. Review relink can
+accept a folder deletion after validating the projected index and versioning the working copy, or save that
+revision as a separate ZIP through a native dialog (D-039).
+
+Startup opens Books when there is no legacy project to resume or the saved project matches the exact inherited
+demo (D-027). An empty books store creates the starter as a regular working copy with a fixed ID. Startup selects the
+first available chapter in index order. Help can reopen the starter on demand.
+
+Books is a top-level workspace (D-028). The active workspace controls which UI is visible. The legacy library is an
+explicit entry to compatibility projects. Opening a project waits for a successful book save when an editor owns
+the current working copy. Closing the legacy library or Help returns focus to Books without changing this route.
+
+Focus mode changes only the Books workspace layout (D-029). The same textarea keeps its document, selection, undo
+history, and autosave session while the header and navigation are hidden. The chapter controls and save status stay
+visible. Escape or ending chapter editing restores the navigation.
+
+Reading preview (`P2-02`, D-034) calls `Prose.parseChapter` and `Prose.toHTML` from
+`src/app/book-preview-ui.js`. The selected chapter's live or saved text is the only source. Rendering is coalesced
+per animation frame while visible and replaces only the changed span of top-level DOM blocks. Identical prefix
+and suffix blocks keep their identity. Chapter changes reset preview scroll. The preview uses the workspace theme,
+scoped endnote links, and an independently scrollable article. The Book index remains a source view.
+
+`src/app/book-hints-ui.js` mirrors the exact LF-projected textarea using text nodes and coloured delimiter spans
+(D-030). It checks width and wrapped height before making the textarea glyphs transparent, measures short text with
+a zero-height textarea, and synchronizes scrolling. The plain textarea remains visible while hints recalculate and
+after a failed check. The failure message has its own status region. Hints never enter the working copy.
+
+Chapter typing shortcuts (D-038) use parser-checked note, boneyard, and scene-break plans and the same exact
+source splice, persistence, and undo path as emphasis.
 
 ### Native book-folder authority
 
@@ -225,7 +287,9 @@ temporary file and verifies the exact bytes actually displaced; deletion quarant
 mismatch restores those displaced bytes. Each create, replacement, deletion, or move first places a journal and prior
 bytes in `.plainchant-prose-recovery/`.
 `ProseBookSync` finalizes operation identifiers only after its final complete scan and folder-link transaction. A
-failure retains the journal; rollback verifies the written after-image before restoring the prior bytes. Watch events
+failure retains the journal. Review recovery (D-037) uses a fresh grant to inventory bounded persistent journals,
+checks saved-baseline before images and exact live files for restore, and checkpoints agreeing copies before
+finishing. Rust rereads the reviewed set and repeats each path check before restoring or cleaning up. Watch events
 contain only authority identifier and generation, coalesce at 250 milliseconds, and cause a full scan (D-008, D-023).
 
 ## Invariants

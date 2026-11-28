@@ -704,6 +704,56 @@
         return promised(request).catch(function (problem) { throw storageFailure(problem); });
     }
 
+    function rememberFolderSelection(db, bookId, displayName, platform) {
+        writable(db);
+        const selection = { bookId: bookId, displayName: displayName, platform: platform, fingerprints: [] };
+        requireValid(Schema.validateAuxiliary('folder-link', selection));
+        const tx = db.transaction([BOOKS, FOLDER_LINKS], 'readwrite');
+        const links = tx.objectStore(FOLDER_LINKS);
+        let saved;
+        const book = tx.objectStore(BOOKS).get(bookId);
+        book.onsuccess = function () {
+            if (!book.result || book.result.deletedAt != null) {
+                return abortTransaction(tx, 'folder-link-orphan', 'A folder selection needs an active book.');
+            }
+            const previous = links.get(bookId);
+            previous.onsuccess = function () {
+                // A folder chooser grants access, and only synchronization can establish or replace a baseline.
+                if (previous.result) {
+                    const valid = Schema.validateAuxiliary('folder-link', previous.result);
+                    if (!valid.ok) return abortTransaction(tx, valid.code, valid.message);
+                }
+                if (previous.result && previous.result.fingerprints.length) saved = previous.result;
+                else {
+                    links.put(selection);
+                    saved = selection;
+                }
+            };
+        };
+        return completeWrite(tx).then(function () { return saved; });
+    }
+
+    function establishFolderBaseline(db, record, expectedRevision) {
+        writable(db);
+        requireValid(Schema.validateAuxiliary('folder-link', record));
+        if (!record.fingerprints.length || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+            throw storageProblem('folder-baseline-invalid', 'A first baseline requires fingerprints and a book revision.');
+        }
+        const tx = db.transaction([BOOKS, BOOK_INTENTS, FOLDER_LINKS], 'readwrite');
+        const links = tx.objectStore(FOLDER_LINKS);
+        const book = tx.objectStore(BOOKS).get(record.bookId);
+        const intents = tx.objectStore(BOOK_INTENTS).index(BY_BOOK).count(IDBKeyRange.only(record.bookId));
+        const previous = links.get(record.bookId);
+        previous.onsuccess = function () {
+            if (!book.result || book.result.deletedAt != null || book.result.revision !== expectedRevision ||
+                intents.result !== 0 || !Array.isArray(previous.result?.fingerprints) || previous.result.fingerprints.length) {
+                return abortTransaction(tx, 'folder-review-stale', 'The book, recovery state, or baseline changed.');
+            }
+            links.put(record);
+        };
+        return completeWrite(tx, record);
+    }
+
     function inspectBooks(db) {
         const names = [BOOKS, BOOK_FILES, BOOK_UI, BOOK_VERSIONS, BOOK_VERSION_FILES, BOOK_INTENTS,
             TARGETS, FOLDER_LINKS, HANDOFFS, META];
@@ -839,10 +889,13 @@
         putBookUi: function (db, record) { return putAuxiliary(db, BOOK_UI, 'book-ui', record, false); },
         putTarget: function (db, record) { return putAuxiliary(db, TARGETS, 'target', record, false); },
         putFolderLink: function (db, record) { return putAuxiliary(db, FOLDER_LINKS, 'folder-link', record, false); },
+        rememberFolderSelection: rememberFolderSelection,
         addHandoff: function (db, record) { return putAuxiliary(db, HANDOFFS, 'handoff', record, true); },
         loadBookUi: function (db, bookId) { return getStoreRecords(db, BOOK_UI, bookId); },
         loadTargets: function (db) { return getStoreRecords(db, TARGETS); },
         loadFolderLinks: function (db) { return getStoreRecords(db, FOLDER_LINKS); },
+        loadFolderLink: function (db, bookId) { return getStoreRecords(db, FOLDER_LINKS, bookId); },
+        establishFolderBaseline: establishFolderBaseline,
         loadHandoffs: function (db) { return getStoreRecords(db, HANDOFFS); },
         classifyError: Schema.classifyError
     };

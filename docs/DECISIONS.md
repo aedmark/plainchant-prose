@@ -421,9 +421,9 @@ Clearing the buffer when a transaction starts loses the only recovery copy on ab
 hides concurrent changes. Automatic cleanup after 30 days can destroy the only remaining working copy.
 
 **Consequences:** `src/book-recovery.js` owns pure validation, reconciliation, and retention status.
-`src/app/book-persistence.js` owns browser timers, lifecycle flushes, storage calls, and revision-only broadcasts. The
-retained studio UI does not call this Prose session; `P2-01` adopts it with the editor. Recovery buffers may remain
-past 30 days until the writer explicitly deletes them.
+`src/app/book-persistence.js` owns browser timers, lifecycle flushes, storage calls, and revision-only broadcasts.
+The Books editor adopts this session in `P2-01` under D-026. Recovery buffers may remain past 30 days until the writer
+explicitly deletes them.
 
 **Review trigger:** Real manuscripts exceed localStorage before the 250-millisecond write can complete, supported
 browsers cannot finish the synchronous lifecycle write, or editor integration needs a recovery choice absent from the
@@ -493,11 +493,197 @@ failure. Time-based cleanup can erase the evidence needed after a long interrupt
 IndexedDB splits the native operation across filesystems before disk mutation is safe.
 
 **Consequences:** A failed finalize can leave a small hidden recovery directory that the writer must resolve through a
-later UI. Scans ignore its contents except for the warning. Finalization is a separate privileged command and accepts
-only operation identifiers owned by the active authority.
+later UI. Scans ignore its contents except for the warning. Normal finalization accepts operation identifiers owned
+by the active authority. The separate reviewed recovery boundary verifies persistent records after restart (D-037).
 
 **Review trigger:** A supported filesystem cannot keep recovery and managed files on the same filesystem, or P2-01
 needs a richer interrupted-operation recovery interface.
+
+## D-024 Chapter emphasis commands insert Markdown delimiters  (2026-11-28, status: accepted)
+
+**Context:** The maintainer asked for a review of Plainchant Web features and confirmed Prose's Markdown direction.
+Plainchant Web's Stage toolbar in `f36ef12325282e852e03cc984248c649a85ecafe` applies Bold and Italic to CSS styling.
+Prose stores semantic emphasis in chapter source under D-010.
+
+**Decision:** Offer Add bold and Add italic in the Edit menu and as editor shortcuts. Each command wraps selected
+plain text on one line in a chapter title, section heading, paragraph, or quote, leaves boundary whitespace in place,
+and goes through the existing undo path. The planner verifies the resulting emphasis span against the Prose parser.
+
+**Consequences:** The first `P2-01` slice works on `.md` files open in the retained shell. Book-session adoption
+remains part of `P2-01`.
+
+## D-025 A ZIP import creates a new working copy  (2026-11-28, status: accepted)
+
+**Context:** A portable book ZIP carries source paths and bytes under D-012 and D-022. It has no Prose book ID or
+working-copy revision.
+
+**Decision:** Each successful ZIP import creates a new book ID and writes the book and its files in one IndexedDB
+transaction. Import leaves same-title books and their history intact. Book titles come from an unambiguous `book.txt`
+title, with the ZIP filename as a library label when needed. The import preserves the original index text.
+
+**Consequences:** Reimport can create another copy of the same source. Linking or applying external changes to an
+existing working copy follows the separate revision and fingerprint contract in D-022.
+
+## D-026 One tab edits a working copy at a time  (2026-11-28, status: accepted)
+
+**Context:** In Chromium 158.0.8127.88, two sessions at the same revision overwrote the shared emergency record
+before either committed. IndexedDB revision checks protect the durable copy and run after the emergency write.
+
+**Decision:** The maintainer chose one editable tab per book. The Books workspace acquires an exclusive Web Lock named
+for the book ID before opening a `ProsePersistence` editor session or reconciling emergency text. Other tabs can
+load the saved snapshot. Finishing or leaving the editor waits for a successful local save before releasing
+the lock. When a tab exits, the browser releases ownership and the existing lifecycle buffer supports reopening.
+
+**Alternatives:** Concurrent editing with independent buffers would preserve multiple unsaved copies and require a
+reconciliation workflow. The single-writer rule retains the per-book buffer and the IndexedDB revision guard.
+
+**Consequences:** Browsing remains available when a window cannot acquire a Web Lock. Chapter editing requires the
+API in the current app context. A packaged Linux Tauri window still needs verification.
+
+## D-027 The starter is a persistent Prose working copy  (2026-11-28, status: accepted)
+
+**Context:** The inherited studio default opened an HTML, CSS, and JavaScript demo even though Prose's book editor
+was ready for Markdown manuscripts.
+
+**Decision:** Startup opens Books when there is no legacy project to resume or the project source exactly matches
+the old demo. An empty books store creates a regular working copy of *The Lantern at Low Tide*. Help and the legacy
+library can open the same sample on demand. The sample has a fixed ID, so racing first launches share one record and
+reopening it preserves sample edits.
+
+**Consequences:** Legacy projects and old demo records remain accessible in the legacy library. Saved edits to a
+legacy project still allow it to resume. The sample follows the same chapter editing and persistence rules as other
+books.
+
+## D-028 The Books workspace is a main application view  (2026-11-28, status: accepted)
+
+**Context:** D-027 opened the starter inside a dialog. Clicking its backdrop exposed the inherited dual-pane studio
+and left the writer without the book in view.
+
+**Decision:** Books is a persistent main view. Its heading, status, surrounding space, and Escape do not navigate.
+Entering the legacy workspace requires opening a legacy project or resuming one on startup under D-027. Navigation
+away from an active chapter saves and releases the editing session before switching. Legacy projects remain available
+through a separate library action while the compatibility surface is needed.
+
+**Consequences:** Legacy studio removal stays tracked in `P5-08`, with a recovery or export path for saved legacy
+projects.
+
+## D-029 Focus mode keeps chapter editing and save status visible  (2026-11-28, status: accepted)
+
+**Decision:** Focus mode hides the Books header and source navigation while a chapter is open for editing. The
+chapter title, save status, and editing controls stay in view. Escape or the toggle restores navigation. The mode
+belongs to the current editing session and ends when leaving the chapter editor.
+
+**Consequences:** The same textarea, selection, undo history, and persistence session serve both layouts. Focus mode
+requires no persisted preference or operating-system fullscreen permission.
+
+## D-030 Colour hints use chapter parser ranges and a measured fallback  (2026-11-28, status: accepted)
+
+**Decision:** Colour recognized Prose delimiters in a passive layer derived from the chapter parser. The textarea
+owns input, selection, and undo. Show the layer only when it reproduces the editor's text and its measured wraps
+line up. If measurement fails, restore ordinary textarea text and show a reason independent of the save status.
+
+**Consequences:** Colour hints can be retried or turned off in the chapter toolbar. The current rendering budget is
+128 Ki UTF-16 code units and 4,096 marks per chapter. Forced-colour mode uses the native textarea. These constraints
+apply to hint rendering. `P2-06` measures actual long-manuscript performance before changing the budget.
+
+## D-031 Folder selection grants a read-only check before synchronization  (2026-11-28, status: accepted)
+
+**Decision:** The desktop Books workspace uses the native chooser and bounded scan to select or relink a folder.
+An ordinary selection needs a `book.txt` descriptor. A pending-recovery scan can be shown even when the index is
+absent. The workspace displays the recovery warning and offers a rescan and explicit release of access.
+
+**Consequences:** The first selection remembers only display metadata and an empty fingerprint list. Relinking
+leaves any existing nonempty baseline intact. Folder commands in this slice stop at selection, scan, and release.
+Live grants stay in memory. A new process requires another native selection. D-033 defines approval for reuse of
+a remembered baseline before synchronization can write to a reselected folder.
+
+## D-032 Folder comparison reports differences in the saved revision  (2026-11-28, status: accepted)
+
+**Decision:** Compare copies reads one saved book revision and a fresh bounded scan of the selected folder. It
+reports exact matches, newline-only text differences, content changes, paths present on either side, and case or
+Unicode filename collisions. Pending recovery and editor changes outside the saved revision remain visible.
+
+**Consequences:** Comparison uses no remembered baseline, chooses no conflict resolution, and writes neither copy.
+It remains available during relink review.
+
+## D-033 Relinking requires explicit baseline approval and file choices  (2026-11-28, status: accepted)
+
+**Context:** Folder access stays in memory. A new chooser grant can point to a different folder with the same
+display name. Matching every saved fingerprint would exclude folders edited outside Prose between sessions.
+
+**Decision:** The writer can approve reuse of a saved baseline after reviewing differences for the selected
+folder. Each difference requires an explicit choice before any write. Existing exact fingerprint preflight,
+conflict pause, recovery, and deletion safeguards still apply.
+
+**Consequences:** Display metadata remains informational. Review relink applies approved choices under D-035.
+Selection and comparison remain read-only with respect to manuscript files.
+
+## D-034 Reading preview follows the selected chapter and its live source  (2026-11-28, status: accepted)
+
+**Decision:** Reading preview starts off. In Books it replaces saved source for a chapter in read-only mode and
+shares the chapter surface during editing. The editor and preview sit side by side at wide widths and stack at
+narrow widths. Focus mode temporarily hides the preview. An open preview redraws its changed top-level blocks
+from escaped parser output at most once per animation frame.
+
+**Consequences:** The editor retains its source, selection, undo history, and save session. The preview uses
+the in-memory text of the selected chapter while editing and the loaded snapshot when reading saved source.
+
+## D-035 Relink approval binds to one exact review and one live grant  (2026-11-28, status: accepted)
+
+**Decision:** Review relink displays each change from the saved baseline in either copy, including newline-only
+changes and differences the writer already resolved outside the app. Applying consumes the approval, takes the
+editor's per-book lock, reloads the exact fingerprints, and checks for recovery. A complete scan after the preflight
+reads checks for changes on other paths. The native command repeats the exact targeted check before writing.
+
+**Consequences:** The reviewed workflow can write local-only changes, use a folder file after a recoverable local
+version, or accept existing agreement. Simultaneous content changes can use the folder copy or remain unresolved
+(D-022). Every unresolved choice, possible rename, filename collision, or incompatible file representation keeps
+the group paused. First-link baseline setup and journal recovery remain separate. The selected folder and approval
+remain in memory. The final exact scan must match the expected result before saving the baseline and finalizing
+the native journals.
+
+## D-036 The first sync baseline requires agreement between the copies  (2026-11-28, status: accepted)
+
+**Decision:** The writer chooses Save initial baseline after comparing the first pair of copies. Every managed
+path must be present on both sides with the same contents. Newline-only differences are allowed.
+
+**Consequences:** Setup records only the folder fingerprints and display metadata. A fresh scan and the per-book
+editor lock bind the approval to the exact reviewed copies. The IndexedDB transaction requires the reviewed
+working-copy revision, zero pending intents, and an empty baseline. Content differences, name collisions, or
+outstanding recovery keep setup unavailable.
+
+## D-037 Interrupted folder writes require reviewed recovery evidence  (2026-11-28, status: accepted)
+
+**Decision:** After restart the writer reselects the folder. Restore requires each backup's exact fingerprint
+to match the saved baseline and each live target to match the journal's recorded result. A retry can clear an
+already-restored journal when the live file matches the baseline before image. Finish requires agreeing copies,
+saves their exact folder snapshot, then clears the reviewed records. Both actions take the book editor lock and
+recheck the review.
+
+**Consequences:** Rust inventories bounded, confined journals and verifies the whole reviewed set and exact target
+before each restore. Recovery exposes relative filenames and states. Unrecognized records require manual review.
+Files created without a baseline before image can be kept by finishing an agreeing sync. Recovery grants stay in
+memory.
+
+## D-038 Typing helpers insert recognized Prose marks explicitly  (2026-11-28, status: accepted)
+
+**Decision:** The Books editor has explicit keyboard commands for an author note, a boneyard, and a scene break.
+The helpers use the parser to confirm the intended mark and apply one source splice through the chapter undo
+path. A scene break uses an empty line. These commands preserve the selection or place the caret for the next edit.
+
+**Consequences:** The existing Plainchant typing workflow at commit `173a2ff0660b1304be89d439efd217f24c749c4b`
+provides lineage for keyboard-triggered edits. Prose implements its own grammar checks. Native text input remains
+literal and structural commands leave surrounding bytes intact.
+
+## D-039 Folder deletion can update the working copy after versioning  (2026-11-28, status: accepted)
+
+**Decision:** A reviewed folder deletion offers either restoring the working-copy file to the folder or accepting
+the deletion into the working copy. Acceptance versions the working copy and requires the projected index to
+stop listing a removed chapter. The last-chapter guard still applies. Relink review can save the reviewed working
+copy as a separate ZIP.
+
+**Consequences:** Leaving a choice unresolved, or finding a filename collision or possible rename, keeps
+synchronization paused. Saving a separate ZIP uses a native save dialog with a new filename.
 
 ## Held tensions
 
@@ -548,3 +734,8 @@ repositories.
 - **Q-006** ~~What licence and private security-reporting path should the repository publish?~~ Answered 2026-11-13:
   the supplied AI-assisted MIT terms (D-014) and GitHub private vulnerability reporting, enabled by the maintainer
   (D-015).
+- **Q-007** ~~Can more than one tab edit the same book?~~ Answered 2026-11-28. One tab edits each book and other tabs
+  can read its saved source (D-026).
+- **Q-008** ~~What evidence authorizes reuse of a saved synchronization baseline after path-free relink?~~
+  Answered 2026-11-28. The writer approves reuse after review and explicitly chooses how to resolve every
+  difference before any write (D-033).

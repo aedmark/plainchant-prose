@@ -32,10 +32,10 @@ function renderShortcuts() {
 
 renderShortcuts();
 helpBtn.addEventListener('click', openHelp);
+document.getElementById('bookHelpBtn').addEventListener('click', openHelp);
 helpLoadStarter.addEventListener('click', () => {
-    loadStarterProject();
     closeModal(helpModal);
-    showNotice('Loaded the starter project.');
+    openBookLibrary('starter');
 });
 
 document.addEventListener('keydown', (e) => {

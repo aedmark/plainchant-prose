@@ -343,7 +343,8 @@
                     loaded.book.revision + 1, loaded.book.updatedAt + 2) }] };
         await Store.prepareIntent(opened.db, pending);
         const paused = ProsePersistence.create({ db: opened.db, bookId: id, now: clock(100), BroadcastChannel: null });
-        await paused.open();
+        const pausedState = await paused.open();
+        check(pausedState.status === 'pending-intent', 'opening with an intent did not report that editing is blocked');
         paused.putText('two.md', 'chapter', '# Two\n\nWhile intent waits.\n');
         await paused.save();
         check(paused.state().status === 'pending-intent' &&
@@ -648,6 +649,18 @@
         return ['explicit ZIP round-trip preserves text and binary research', 'unsafe package path is refused'];
     }
 
+    function textareaSourceRange() {
+        const source = '\uFEFF# A🚀\r\n\r\nFirst\nSecond\r\n';
+        const textarea = document.createElement('textarea');
+        textarea.value = source;
+        check(textarea.value === '\uFEFF# A🚀\n\nFirst\nSecond\n', 'textarea projection did not normalize CRLF as expected');
+        const start = textarea.value.indexOf('First');
+        textarea.setSelectionRange(start, start + 'First'.length);
+        const range = Splice.fromTextarea(source, textarea.selectionStart, textarea.selectionEnd);
+        const edited = Splice.apply(source, [{ start: range.start, end: range.end, text: 'Changed' }]);
+        check(edited === '\uFEFF# A🚀\r\n\r\nChanged\nSecond\r\n', 'textarea splice touched bytes beyond the selection');
+    }
+
     root.StoreBrowserTests = {
         freshAndRecovery: freshAndRecovery,
         race: race,
@@ -663,6 +676,7 @@
         seedCrash: seedCrash,
         recoverCrash: recoverCrash,
         folderSync: folderSync,
-        bookTransfer: bookTransfer
+        bookTransfer: bookTransfer,
+        textareaSourceRange: textareaSourceRange
     };
 })(window);

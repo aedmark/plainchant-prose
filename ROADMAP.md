@@ -88,10 +88,25 @@ tests cover the same path.
 
 Goal: make a 120,000-word book comfortable to navigate and edit while keeping source visible and recoverable.
 
-- [ ] P2-01 Adapt the plain-text editor, typing helpers, colour hints, undo-preserving edit path, and focus mode to the
+- [x] P2-01 Adapt the plain-text editor, typing helpers, colour hints, undo-preserving edit path, and focus mode to the
   Prose grammar. Colour hints switch off with a visible reason if their layout diverges from the textarea.
-- [ ] P2-02 Build the live reading preview from the parser output, with incremental redraw and accessible light and
-  dark themes. Preview contains no non-printing note, boneyard, or synopsis text.
+  The emphasis slice adapts the Bold and Italic actions from Plainchant Web commit
+  `f36ef12325282e852e03cc984248c649a85ecafe` as chapter source commands (D-024).
+  The Books workspace imports a book ZIP, opens chapter editing with one editable tab per book, and saves exact
+  source through the working-copy session (D-025, D-026). It opens the startup sample and keeps legacy project access
+  behind an explicit route (D-027, D-028). Focus mode keeps the chapter and save controls in view (D-029).
+  Parser-derived colour hints restore the plain textarea on measured layout drift (D-030).
+  Desktop Link and Relink select a folder and surface pending recovery (D-031). Compare copies reports differences
+  against the saved working copy (D-032). Review relink requires writer approval and a choice for every
+  difference, then applies reviewed copies through exact preflights (D-033, D-035). First-link setup saves
+  the initial baseline after the writer confirms the copies agree (D-036). Review recovery can finish a
+  matching sync or restore verified before images after restart (D-037). Chapter shortcuts insert scene
+  breaks, author notes, and cut-text marks through the undo path (D-038). Relink can accept a folder
+  deletion into a versioned working copy or save the working copy to a separate ZIP (D-039).
+- [x] P2-02 Build the live reading preview from the parser output, with incremental redraw and accessible light and
+  dark themes. Preview contains no non-printing note, boneyard, or synopsis text. Books shows it beside the editor
+  on wide screens and below it on narrow screens. Chromium checks private marks, live edits, undo, reused blocks,
+  footnote navigation, keyboard focus, layout, and theme contrast (D-034).
 - [ ] P2-03 Build the binder from `book.txt` and parsed scenes. Parts and chapters reorder through index splices;
   scenes reorder through source-range moves within or across chapter files, with one undoable transaction.
 - [ ] P2-04 Build the corkboard from scene synopses. Cards without a synopsis remain visible; drag and keyboard
@@ -165,6 +180,9 @@ Goal: ship a recoverable, accessible browser application and Tauri desktop appli
 - [ ] P5-07 Cut `0.1.0` only after every earlier gate passes or the maintainer explicitly accepts a named limitation;
   confirm GitHub private vulnerability reporting is enabled (D-015), publish an acknowledgement window, and update the
   changelog, handoff, security support table, and release evidence.
+- [ ] P5-08 Retire the inherited HTML/CSS/JS workspace, Stage, Inspector, and web-only assets once Prose owns its
+  supported book workflows. Preserve an explicit recovery or export path for saved legacy projects before removing
+  access to them. Keep shared modules that the manuscript and Scribe handoff workflows still use.
 
 ## Phase 6: Later candidates
 

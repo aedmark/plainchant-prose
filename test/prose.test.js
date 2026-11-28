@@ -3,6 +3,68 @@ const path = require('path');
 
 const proseFixtureRoot = path.join(__dirname, 'fixtures', 'prose-source');
 
+test('Prose: colour hint ranges use recognized delimiters in exact chapter source', () => {
+    const source = '\uFEFF# Opening\r\n\r\n## Section\r\n\r\n* * * [[cut *]]\r\n= A synopsis\r\n\r\n' +
+        '> A *soft* **word**.[^n]\r\n\r\n/* Private */\r\n\r\n[^n]: **End**\r\n\r\n' +
+        '\\*escaped and ***unsupported***';
+    const marks = Prose.hintRanges(source, Prose.parseChapter(source));
+    assert.deepEqual(marks.map((mark) => [mark.kind, source.slice(mark.start, mark.end)]), [
+        ['heading', '#'], ['heading', '##'], ['scene', '*'], ['scene', '*'], ['scene', '*'],
+        ['private', '[['], ['private', ']]'], ['scene', '='], ['quote', '>'],
+        ['emphasis', '*'], ['emphasis', '*'], ['emphasis', '**'], ['emphasis', '**'], ['footnote', '[^n]'],
+        ['private', '/*'], ['private', '*/'], ['footnote', '[^n]:'], ['emphasis', '**'], ['emphasis', '**']
+    ]);
+    assert.ok(marks.every((mark, index) => index === 0 || marks[index - 1].end <= mark.start));
+});
+
+test('Prose: emphasis plans preserve source outside the selected text', () => {
+    const source = '\uFEFF# Opening\r\n\r\n> Before  a phrase  after.\r\n';
+    const selected = '  a phrase  ';
+    const start = source.indexOf(selected);
+    for (const [kind, mark, tag] of [['bold', '**', 'strong'], ['italic', '*', 'em']]) {
+        const edit = Prose.planEmphasis(source, start, start + selected.length, kind);
+        const changed = Splice.apply(source, [{ start: edit.from, end: edit.to, text: edit.insert }]);
+        assert.equal(changed, '\uFEFF# Opening\r\n\r\n> Before  ' + mark + 'a phrase' + mark + '  after.\r\n');
+        assert.equal(changed.slice(edit.selStart, edit.selEnd), 'a phrase');
+        assert.includes(Prose.toHTML(Prose.parseChapter(changed)), '<' + tag + '>a phrase</' + tag + '>');
+    }
+});
+
+test('Prose: typing helpers preserve source ranges and refuse ineffective marks', () => {
+    const source = '\ufeff# Chapter\r\n\r\nInk on the page.\r\n';
+    const at = source.indexOf('Ink');
+    assert.deepEqual(Prose.planTypingMark(source, at, at + 3, 'note'), {
+        from: at, to: at + 3, insert: '[[Ink]]', selStart: at + 2, selEnd: at + 5
+    });
+    assert.equal(Prose.planTypingMark(source, at, at + 3, 'boneyard').insert, '/*Ink*/');
+    const blank = source.indexOf('\r\n\r\n') + 2;
+    const scene = Prose.planTypingMark(source, blank, blank, 'scene-break');
+    assert.equal(scene.insert, '* * *');
+    assert.equal(source.slice(0, blank) + scene.insert + source.slice(blank),
+        '\ufeff# Chapter\r\n* * *\r\nInk on the page.\r\n');
+    assert.equal(scene.selStart, blank + 7);
+    assert.equal(Prose.planTypingMark(source, at, at, 'scene-break'), null);
+    const nested = '# Chapter\n\n[[Inside]]';
+    const inside = nested.indexOf('Inside');
+    assert.equal(Prose.planTypingMark(nested, inside, inside + 6, 'boneyard'), null);
+    assert.equal(Prose.planTypingMark(source, 0, 1, 'note'), null);
+});
+
+test('Prose: emphasis leaves structural and already marked selections alone', () => {
+    const source = '# Opening\n\n* * *\n= A synopsis\n\nA [[note]] and /* cut */ followed by *marked* text.\nAnother line.';
+    for (const selected of ['# Opening', '* * *', 'A synopsis', 'note', 'cut', 'marked', 'text.\nAnother']) {
+        const start = source.indexOf(selected);
+        assert.equal(Prose.planEmphasis(source, start, start + selected.length, 'bold'), null, selected);
+    }
+    const escaped = '# Opening\n\nOne \\*two';
+    assert.equal(Prose.planEmphasis(escaped, escaped.indexOf('*'), escaped.length, 'italic'), null);
+    const unclosed = '# Opening\n\n*unclosed text';
+    const start = unclosed.indexOf('unclosed');
+    assert.equal(Prose.planEmphasis(unclosed, start, start + 'unclosed'.length, 'italic'), null);
+    const internal = '# Opening\n\nword*word';
+    assert.equal(Prose.planEmphasis(internal, internal.indexOf('word'), internal.length, 'italic'), null);
+});
+
 function loadProseCase(id) {
     const dir = path.join(proseFixtureRoot, id);
     const expected = JSON.parse(fs.readFileSync(path.join(dir, 'expected.json'), 'utf8'));

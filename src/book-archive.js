@@ -23,7 +23,7 @@
     function role(path) {
         if (path === 'book.txt') return 'index';
         if (path.startsWith('research/')) return 'research';
-        if (/\.md$/i.test(path)) return 'chapter';
+        if (path.endsWith('.md')) return 'chapter';
         return null;
     }
 

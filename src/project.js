@@ -570,6 +570,13 @@
         };
     }
 
+    function isLegacyStarter(content) {
+        const project = unpack(content);
+        const entries = starter().entries;
+        return !project.tree && Object.keys(project.entries).length === Object.keys(entries).length &&
+            Object.keys(entries).every((path) => project.entries[path] === entries[path]);
+    }
+
     function blank() {
         const h = [
             '<!DOCTYPE html>',
@@ -860,6 +867,7 @@
         linkedStylesheets: linkedStylesheets,
         primaryCssFile: primaryCssFile,
         starter: starter,
+        isLegacyStarter: isLegacyStarter,
         blank: blank,
         pack: pack,
         unpack: unpack,

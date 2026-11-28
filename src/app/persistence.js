@@ -126,14 +126,15 @@ async function restoreLastScript(factory) {
     if (pointerDeleted) script = null;
     if (!pointer) script = Library.active(scripts)[0] || null;
 
-    if (script) {
-        currentScriptId = script.id;
-        loadProjectIntoEditor(script.content);
-    } else {
-        loadProjectIntoEditor(Project.starter());
+    if (!script || Project.isLegacyStarter(script.content)) {
+        loadProjectIntoEditor({ html: '', css: '', js: '' });
+        return false;
     }
+    currentScriptId = script.id;
+    loadProjectIntoEditor(script.content);
     rememberCurrent();
     restoreProjectLink(currentScriptId);
+    return true;
 }
 
 function purgeTrash() {
@@ -146,19 +147,8 @@ function startNewScript() {
     currentScriptId = newId();
     selectedPcId = null;
     if (typeof clearLinkedFolder === 'function') clearLinkedFolder();
-    loadProjectIntoEditor(Project.starter());
+    loadProjectIntoEditor(Project.blank());
     rememberCurrent();
-    render(false);
-    syncElementState();
-}
-
-function loadStarterProject() {
-    flushSave();
-    currentScriptId = newId();
-    selectedPcId = null;
-    if (typeof clearLinkedFolder === 'function') clearLinkedFolder();
-    loadProjectIntoEditor(Project.starter());
-    saveScript(true);
     render(false);
     syncElementState();
 }
@@ -166,7 +156,8 @@ function loadStarterProject() {
 function flushSave() {
     clearTimeout(autoSaveTimer);
     syncBufferFromEditor();
-    if (projectFiles.html.trim() || projectFiles.css.trim() || projectFiles.js.trim()) {
+    if (getScripts()[currentScriptId] ||
+        Object.values(projectFiles.entries).some((text) => typeof text === 'string' && text.trim())) {
         saveScript(true);
     }
 }
@@ -231,12 +222,12 @@ function saveScript(isAuto = false) {
 saveBtn.addEventListener('click', () => saveScript(false));
 newBtn.addEventListener('click', startNewScript);
 document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    if (!isBookWorkspace() && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         saveScript(false);
     }
 });
 document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flushSave();
+    if (!isBookWorkspace() && document.visibilityState === 'hidden') flushSave();
 });
-window.addEventListener('pagehide', flushSave);
+window.addEventListener('pagehide', () => { if (!isBookWorkspace()) flushSave(); });
