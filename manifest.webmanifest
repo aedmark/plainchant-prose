@@ -1,8 +1,10 @@
 {
+  "id": "./app.html",
   "name": "Plainchant Prose",
   "short_name": "Prose",
   "description": "Write long-form books in plain Markdown files and hand finished manuscripts to Plainchant Scribe.",
-  "start_url": "app.html",
+  "scope": "./",
+  "start_url": "./app.html",
   "display": "standalone",
   "background_color": "#f4efe4",
   "theme_color": "#f4efe4",

@@ -2,7 +2,7 @@ test('Shortcuts: every listed key still has a handler in the file it names', () 
     const fs = require('fs');
     const path = require('path');
     const items = Shortcuts.all();
-    assert.ok(items.length >= 20, 'the cheat sheet lists the main shortcuts');
+    assert.ok(items.length >= 10, 'the cheat sheet lists the main shortcuts');
     items.forEach((item) => {
         assert.ok(item.keys.length && item.action && item.group, 'complete entry: ' + item.action);
         const source = fs.readFileSync(path.join(__dirname, '..', item.file), 'utf8');

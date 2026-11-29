@@ -21,12 +21,12 @@ revision. Nothing leaves the device, and no network resource is required.
 | Source parser and renderer | `src/prose.js` | `Prose.parse`, `Prose.toHTML` | Pure text only |
 | Book index and range edits | `src/book-index.js`, `src/splice.js` | `BookIndex.read`, `Splice.apply` | Pure text only |
 | Book transactions | `src/book-change.js` | `BookChange.plan`, `BookChange.apply` | Parser and splice modules |
-| Search, counts, outline, compare, narration | `src/finding.js`, `stats.js`, `outline.js`, `compare.js`, `narration.js` | One pure API per module | Parsed books or source maps |
+| Search, counts, outline, compare, narration | `src/finding.js`, `src/stats.js`, `outline.js`, `compare.js`, `narration.js` | `Finding`, `Stats`, one pure API per module | Parsed books or source maps |
 | Folder conflict rules | `src/filesync.js`, `src/app/book-sync.js` | `FileSync.plan`, `ProseBookSync.create` | Canonical text, Web Crypto fingerprints, IndexedDB, abstract native adapter |
 | Native book folders | `src/app/tauri-book-folder.js`, `src-tauri/src/native_books.rs` | `ProseNativeFolders.select`, narrow Tauri commands | Dialog authority, Linux-confined managed files, recovery journal, native watcher |
 | Browser book transfer | `src/book-archive.js` | `BookArchive.build`, `BookArchive.read` | Bounded explicit ZIP packages |
-| Book library and chapter editor | `src/app/book-library-ui.js`, `src/app/book-editor-ui.js`, `src/app/book-binder-ui.js` | File → Books | Archive import, `BookIndex.read`, `BookChange.binder`, Web Locks, exact chapter splices, and `ProsePersistence` |
-| EPUB handoff | `src/prose-xhtml.js`, `src/epub-handoff.js`, copied archive modules | `EpubHandoff.build` | Parsed book and source files |
+| Book library and chapter editor | `src/app/book-library-ui.js`, `src/app/book-editor-ui.js`, `src/app/book-binder-ui.js`, `src/app/book-corkboard-ui.js`, `src/app/book-find-ui.js` | File → Books | Archive import, `BookIndex.read`, `BookChange`, Web Locks, exact chapter splices, and `ProsePersistence` |
+| EPUB handoff | `src/prose-xhtml.js`, `src/epub-handoff.js`, `src/app/book-handoff-ui.js`, copied archive modules | `ProseXhtml.chapterToXhtml`, `EpubHandoff.build` | Parsed book, source files, and IndexedDB `handoffs` |
 | IndexedDB rules and adapter | `src/store-schema.js`, `src/book-recovery.js`, `src/store.js`, `src/app/book-persistence.js` | `StoreSchema`, `BookRecovery`, `Store`, `ProsePersistence` | IndexedDB and emergency storage |
 | Browser application | `src/app/*.js` | `main.js` on `DOMContentLoaded` | All pure modules and browser APIs |
 | Offline install | `sw.js`, `manifest.webmanifest`, `src/app/offline.js` | service-worker event handlers | Cache API |
@@ -152,7 +152,7 @@ continues to use the compatibility adapter.
 | `bookVersions` | `id` | Version headers tied to one book revision |
 | `bookVersionFiles` | `[versionId, path]` | Immutable file images created or removed with their version header |
 | `bookIntents` | `id` | Prepared or applied multi-file before and after images |
-| `targets` | `bookId` | IndexedDB-only target data reserved for `P4-02` |
+| `targets` | `bookId` | IndexedDB-only optional book/chapter targets and bounded daily history (`P4-02`) |
 | `folderLinks` | `bookId` | Display metadata and content fingerprints, never a path or permission grant |
 | `handoffs` | `id` | Handoff history reserved for `P3-06` |
 | `meta` | `key` | Namespaced schema and compatibility markers |
@@ -274,6 +274,43 @@ chapters uses exact source-range splices in `BookChange.planSceneMove` and `Book
 untouched scenes, synopses, and line endings. `ProsePersistence.applyChange` commits every structural move as one
 recoverable multi-file IndexedDB intent (`prepareIntent`, `applyIntent`, `resolveIntent('finalize')`), and
 `BookChange.invert` provides exact byte-for-byte undo and redo.
+
+Corkboard (`P2-04`, D-041) in `src/app/book-corkboard-ui.js` renders scene cards from `BookChange.binder` with
+explicit `No synopsis` placeholders, bounded printable excerpts, drag-and-drop, and `Alt+Arrow` keyboard reordering
+that share the binder's transaction, undo history, and status announcements.
+
+Find and replace (`P2-05`, D-042) in `src/app/book-find-ui.js` calls `BookChange.findInBook` across ordered chapters,
+previews inline deletions and insertions, derives reading-preview highlights in `src/app/book-preview-ui.js`, and
+commits range-checked replacements through `BookChange.planReplace` and `ProsePersistence.applyChange`.
+
+Send to Scribe (`P3-02`–`P3-06`, D-045) in `src/app/book-handoff-ui.js` builds an EPUB 3.3 package via
+`EpubHandoff.build` (with Scribe-compatible `OEBPS/text/notes.xhtml` endnotes from `ProseXhtml.notesDocument`), checks
+the export gate, records the SHA-256 source fingerprint and Scribe compatibility commit in IndexedDB `handoffs`, and
+marks later manuscript edits stale without merging Scribe edits back.
+
+Word counts (`P4-01`, D-046) and targets/daily history (`P4-02`, D-047) in `src/app/book-stats-ui.js` call
+`Stats.countBook`, `Stats.countChapter`, `Stats.countSelection`, `Stats.normalizeTargetRecord`, `Stats.updateTargets`,
+`Stats.recordDailyProgress`, and `Stats.summarizeTargets` (`src/stats.js`) to display book, active chapter, active
+scene, and selection printable word counts, optional targets, and daily streaks without modifying source or counting
+private marks. Target load and save errors are isolated inside `book-stats-ui.js` so statistics failures never block
+opening or editing the manuscript. Narration estimates (`P4-04`, D-049) in `src/narration.js` convert printable book,
+chapter, and scene word counts into durations using the persisted `narrationWpm` setting (default `150` WPM, range
+`80`–`400`) and never modify source files.
+
+Combined Markdown export (`P4-05`, D-050) in `src/markdown-export.js` and `src/app/book-export-ui.js` produces one
+downloadable `.md` manuscript with YAML front matter, part headings, ordered chapters, and sequentially renumbered
+footnotes, omitting notes, synopses, and boneyards unless explicitly checked in `#book-export-modal`, and leaving the
+working copy and book folder untouched. Word `.docx` export (`P4-06`, D-051) in `src/docx-export.js` and
+`#bookExportDocxBtn` (`src/app/book-export-ui.js`) packs a minimal OOXML manuscript (`docProps/core.xml`,
+`word/styles.xml`, `word/document.xml`, and optional `word/footnotes.xml`) through `Zip` without modifying source
+files or adding dependencies.
+
+Book versions (`P4-03`, D-048) in `src/book-versions.js` and `src/app/book-versions-ui.js` store manual, automatic
+(10-minute interval, tiered retention up to 100 unnamed versions), and pre-restore safety snapshots in `bookVersions`
+and `bookVersionFiles`. Scene-aware comparison (`compareBooks`, `compareChapterScenes`) detects unchanged, moved,
+modified, added, and removed scenes across chapters, and restore previews every affected file, checks linked-folder
+disk state so newer disk changes cannot be overwritten, creates a safety snapshot of the replaced state, and commits
+all changed files through one `bookIntents` transaction.
 
 ### Native book-folder authority
 

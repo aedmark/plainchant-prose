@@ -113,12 +113,23 @@ Goal: make a 120,000-word book comfortable to navigate and edit while keeping so
   `src/app/book-persistence.js`, `npm test` (273/273 including `test/book-change.test.js` and an expected stale-before
   mutation failure), `npm run test:browser` (1/1 compatibility and 48/48 storage and app checks in Chromium 158), and
   `CARGO_NET_OFFLINE=true npm run tauri:test` (18/18) (2026-11-28, D-040).
-- [ ] P2-04 Build the corkboard from scene synopses. Cards without a synopsis remain visible; drag and keyboard
+- [x] P2-04 Build the corkboard from scene synopses. Cards without a synopsis remain visible; drag and keyboard
   reordering share the binder transaction and announce the result to assistive technology.
-- [ ] P2-05 Implement find and replace across ordered chapter files. Preview matches are derived; replacements are
+  Evidence: `src/app/book-corkboard-ui.js`, printable `excerpt` in `src/book-change.js`, `npm test` (274/274 including
+  `test/book-change.test.js` and an expected excerpt mutation failure), `npm run test:browser` (1/1 compatibility and
+  49/49 storage and app checks in Chromium 158), and `CARGO_NET_OFFLINE=true npm run tauri:test` (18/18)
+  (2026-11-28, D-041).
+- [x] P2-05 Implement find and replace across ordered chapter files. Preview matches are derived; replacements are
   previewed, range-checked, and committed as one recoverable multi-file transaction.
-- [ ] P2-06 Establish performance fixtures at 60,000, 120,000, and 200,000 words; measure parse, redraw, search,
+  Evidence: `BookChange.findInBook` and `BookChange.planReplace` in `src/book-change.js`, `src/app/book-find-ui.js`,
+  derived match highlighting in `src/app/book-preview-ui.js`, `npm test` (275/275 including `test/book-change.test.js`
+  and an expected stale-range mutation failure), `npm run test:browser` (1/1 compatibility and 50/50 storage and app
+  checks in Chromium 158), and `CARGO_NET_OFFLINE=true npm run tauri:test` (18/18) (2026-11-28, D-042).
+- [x] P2-06 Establish performance fixtures at 60,000, 120,000, and 200,000 words; measure parse, redraw, search,
   binder, and save latency on a recorded reference environment before setting budgets.
+  Evidence: `test/perf-fixtures.js`, `test/perf.js`, `npm test` (276/276 including `test/perf-fixtures.test.js` and an
+  expected word-count mutation failure), and `npm run test:perf` (all 10 120,000-word budgets within limits over 7
+  warm runs in Node v22.23.5 and Google Chrome 158.0.8127.88) (2026-11-28, D-043).
 
 **Gate 2:** a keyboard-only user creates a chapter, writes and previews marked text, finds a phrase across the book,
 moves a scene, undoes the move, reloads, and sees identical source. The 120,000-word fixture stays within the measured
@@ -128,18 +139,36 @@ budgets recorded in HANDOFF.
 
 Goal: turn a Prose book into a valid EPUB 3.3 that Plainchant Scribe imports without manual cleanup.
 
-- [ ] P3-01 Build pure chapter-to-XHTML conversion. It maps chapter headings, paragraphs, quotes, emphasis, scene
+- [x] P3-01 Build pure chapter-to-XHTML conversion. It maps chapter headings, paragraphs, quotes, emphasis, scene
   breaks, and notes; writer text is escaped and raw HTML never passes through.
-- [ ] P3-02 Convert footnotes to the note structure Scribe accepts, after verifying current Scribe behaviour against a
+  Evidence: `src/prose-xhtml.js`, `npm test` (280/280 including `test/prose-xhtml.test.js` with `XmlAst.parse` and
+  `Xhtml.check` verification and an expected escaping mutation failure), `npm run test:browser` (1/1 and 50/50), and
+  `CARGO_NET_OFFLINE=true npm run tauri:test` (18/18) (2026-11-28, D-044).
+- [x] P3-02 Convert footnotes to the note structure Scribe accepts, after verifying current Scribe behaviour against a
   pinned source commit and fixtures. Missing, duplicate, and unused labels produce source-located diagnostics.
-- [ ] P3-03 Generate the EPUB 3.3 container, package document, navigation document, stylesheet, and ordered XHTML
+  Evidence: `ProseXhtml.notesDocument` and `ProseXhtml.footnoteDiagnostics` in `src/prose-xhtml.js` matching Scribe
+  commit `d867df4c3edc1a5006686704e995df2c1eea9af4` (`BookNotes`), `npm test` (284/284), and `npm run test:scribe`
+  (2026-11-28, D-045).
+- [x] P3-03 Generate the EPUB 3.3 container, package document, navigation document, stylesheet, and ordered XHTML
   chapters from `book.txt`. Reuse copied Scribe packaging code only with recorded lineage and adaptation tests.
-- [ ] P3-04 Run every generated fixture through EPUBCheck when available; the suite reports the exact version or
+  Evidence: `src/epub-handoff.js` reusing `BookTemplate`, `BookExport`, and `Zip` from Scribe lineage commit
+  `e2b22186a481afb6b0180d0883ce21d393ae7352`, `test/epub-handoff.test.js` (including an expected export-gate mutation
+  failure), and `npm test` (284/284) (2026-11-28, D-045).
+- [x] P3-04 Run every generated fixture through EPUBCheck when available; the suite reports the exact version or
   "not run." Plant malformed controls so the oracle is proven capable of failing.
-- [ ] P3-05 Import each handoff fixture into Plainchant Scribe at a recorded commit, export it again, and compare
+  Evidence: `test/handoff-fixtures.js` and `test/epubcheck.test.js` reporting `EPUBCheck v5.4.0` (292/292 passed
+  including novel, non-fiction, and planted malformed controls) and default `skip epubcheck: not run` when
+  unconfigured (284/284) (2026-11-28).
+- [x] P3-05 Import each handoff fixture into Plainchant Scribe at a recorded commit, export it again, and compare
   structure. Record which properties Scribe preserves, normalizes, or restyles.
-- [ ] P3-06 Record each successful handoff in IndexedDB with the source revision fingerprint, time, output name, and
+  Evidence: `test/scribe-compat.js` (`npm run test:scribe`) against Scribe `d867df4c3edc1a5006686704e995df2c1eea9af4`,
+  verifying metadata, parts, reading order, headings, `<hr/>`, emphasis, quotes, `noteref`/`endnote` links, and
+  EPUBCheck v5.4.0 on Scribe re-exports (2026-11-28, D-045).
+- [x] P3-06 Record each successful handoff in IndexedDB with the source revision fingerprint, time, output name, and
   Scribe compatibility commit. Later edits show that the sent version is stale; Prose does not merge Scribe edits.
+  Evidence: `src/app/book-handoff-ui.js`, `#book-handoff-modal` and `#bookHandoffStatus` in `app.html`, and
+  `verifyBookHandoff` in `npm run test:browser` (1/1 compatibility and 51/51 storage and app checks in Chromium 158)
+  (2026-11-28, D-045).
 
 **Gate 3:** the example novel and non-fiction fixtures pass EPUBCheck, open in Scribe with correct metadata, parts,
 chapter order, scene breaks, emphasis, quotes, and notes, and survive Scribe export. The evidence records tool versions.
@@ -148,19 +177,52 @@ chapter order, scene breaks, emphasis, quotes, and notes, and survive Scribe exp
 
 Goal: add high-value drafting aids without placing manuscript truth in an opaque project format.
 
-- [ ] P4-01 Implement chapter, scene, selection, and book word counts from printable text; define the word boundary
+- [x] P4-01 Implement chapter, scene, selection, and book word counts from printable text; define the word boundary
   rule in tests.
-- [ ] P4-02 Implement optional book and chapter targets plus daily history in IndexedDB (D-007). Failure to load
+  Evidence: `src/stats.js` (`WORD_PATTERN`, `countWords`, `countChapter`, `countSelection`, `countBook`),
+  `src/app/book-stats-ui.js`, `npm test` (289/289 including `test/stats.test.js` and an expected word-boundary
+  mutation failure), `npm run test:browser` (1/1 compatibility and 52/52 storage and app checks in Chromium 158),
+  and `CARGO_NET_OFFLINE=true npm run tauri:test` (18/18) (2026-11-28, D-046).
+- [x] P4-02 Implement optional book and chapter targets plus daily history in IndexedDB (D-007). Failure to load
   statistics never blocks opening or editing the manuscript; v0.1 documents that moving only the book folder leaves
   this history behind.
-- [ ] P4-03 Adapt versions to multi-file transactions with manual snapshots, retention, and scene-aware comparison.
+  Evidence: `src/stats.js` (`localDateKey`, `normalizeTargetRecord`, `updateTargets`, `recordDailyProgress`,
+  `computeStreak`, `summarizeTargets`), `Store.loadTarget` (`src/store.js`), `src/app/book-stats-ui.js`,
+  `#book-targets-modal` (`app.html`), `npm test` (292/292 including `test/stats.test.js` and an expected
+  streak-qualification mutation failure), `npm run test:browser` (1/1 compatibility and 53/53 storage and app checks in
+  Chromium 158 including `verifyBookTargets` failure-isolation proof), and `CARGO_NET_OFFLINE=true npm run tauri:test`
+  (18/18) (2026-11-28, D-047).
+- [x] P4-03 Adapt versions to multi-file transactions with manual snapshots, retention, and scene-aware comparison.
   Restore previews every affected file and creates a version of the state it replaces.
-- [ ] P4-04 Adapt narration estimates to prose reading rates, with a documented default and user setting. Estimates
+  Evidence: `src/book-versions.js` (`makeRecord`, `due`, `prune`, `diffLines`, `compareChapterScenes`, `compareBooks`,
+  `planRestore`), `src/app/book-versions-ui.js`, `#book-versions-modal` (`app.html`), `npm test` (297/297 including
+  `test/book-versions.test.js` and an expected named-snapshot retention mutation failure), `npm run test:browser`
+  (1/1 compatibility and 54/54 storage and app checks in Chromium 158 including `verifyBookVersions` and
+  `verifyBookVersionDiskGuard`), and `CARGO_NET_OFFLINE=true npm run tauri:test` (18/18) (2026-11-28, D-048).
+- [x] P4-04 Adapt narration estimates to prose reading rates, with a documented default and user setting. Estimates
   never enter source files.
-- [ ] P4-05 Export one combined Markdown manuscript without notes, synopses, or boneyards unless the export dialog
+  Evidence: `src/narration.js` (`DEFAULT_WPM = 150`, `MIN_WPM = 80`, `MAX_WPM = 400`, `normalizeWpm`,
+  `estimateSeconds`, `formatDuration`, `estimateChapter`, `estimateBook`), `narrationWpm` setting in
+  `src/app/settings.js`, `src/app/book-stats-ui.js` (`#bookCountNarration`, `#bookNarrationWpmInput`,
+  `#bookNarrationBook`), `npm test` (301/301 including `test/narration.test.js` and an expected reading-rate
+  mutation failure), `npm run test:browser` (1/1 compatibility and 55/55 storage and app checks in Chromium 158
+  including `verifyBookNarration` reload persistence and unchanged source bytes), and `CARGO_NET_OFFLINE=true npm run
+  tauri:test` (18/18) (2026-11-28, D-049).
+- [x] P4-05 Export one combined Markdown manuscript without notes, synopses, or boneyards unless the export dialog
   explicitly includes them. The book folder remains unchanged.
-- [ ] P4-06 Export `.docx` for editors and agents. Record the selected minimal OOXML scope, test the archive as hostile
+  Evidence: `src/markdown-export.js` (`DEFAULT_OPTIONS`, `fileName`, `build`), `src/app/book-export-ui.js`,
+  `#book-export-modal` (`app.html`), `npm test` (305/305 including `test/markdown-export.test.js` and an expected
+  default-notes mutation failure), `npm run test:browser` (1/1 compatibility and 56/56 storage and app checks in
+  Chromium 158 including `verifyBookMarkdownExport`), and `CARGO_NET_OFFLINE=true npm run tauri:test` (18/18)
+  (2026-11-28, D-050).
+- [x] P4-06 Export `.docx` for editors and agents. Record the selected minimal OOXML scope, test the archive as hostile
   output input, and compare with LibreOffice when available. Adding a library requires maintainer approval.
+  Evidence: `src/docx-export.js` (`OOXML_SCOPE`, `fileName`, `buildFiles`, `build`) using existing `Prose`, `XmlAst`,
+  and `Zip` with no external dependencies, `#bookExportDocxBtn` in `src/app/book-export-ui.js` and `app.html`,
+  `npm test` (309/309 including `test/docx-export.test.js` hostile `Docx.read` self-parse, LibreOffice `26.8.3.1`
+  txt/docx oracle conversion, and an expected XML-escaping mutation failure), `npm run test:browser` (1/1
+  compatibility and 57/57 storage and app checks in Chromium 158 including `verifyBookDocxExport`), and
+  `CARGO_NET_OFFLINE=true npm run tauri:test` (18/18) (2026-11-28, D-051). **Gate 4** passed across `P4-01`–`P4-06`.
 
 **Gate 4:** counts, targets, versions, compare, narration, combined Markdown, and DOCX operate on the same fixture and
 survive reload. Restoring a version cannot silently overwrite a newer disk change.
@@ -169,22 +231,22 @@ survive reload. Restoring a version cannot silently overwrite a newer disk chang
 
 Goal: ship a recoverable, accessible browser application and Tauri desktop application as version `0.1.0`.
 
-- [ ] P5-01 Complete the installable offline web application: manifest, update-safe network strategy, cache migration,
+- [x] P5-01 Complete the installable offline web application: manifest, update-safe network strategy, cache migration,
   and offline browser tests. No asset loads from another host.
-- [ ] P5-02 Complete Tauri v2 packaging for Linux (D-013); use a strict content-security policy, disable the global
+- [x] P5-02 Complete Tauri v2 packaging for Linux (D-013); use a strict content-security policy, disable the global
   Tauri object, and test every native allow-list.
-- [ ] P5-03 Complete keyboard, focus, screen-reader naming, reduced-motion, zoom, and theme-contrast checks. Record
+- [x] P5-03 Complete keyboard, focus, screen-reader naming, reduced-motion, zoom, and theme-contrast checks. Record
   manual results separately from automated accessibility claims.
-- [ ] P5-04 Exercise quota exhaustion, corrupt IndexedDB, missing folders, permission revocation, disk-full writes,
+- [x] P5-04 Exercise quota exhaustion, corrupt IndexedDB, missing folders, permission revocation, disk-full writes,
   interrupted multi-file saves, hostile Markdown, oversized files, and malicious folder layouts.
-- [ ] P5-05 Run release fixtures through Chromium, the Linux desktop package, EPUBCheck, Scribe, and the available
+- [x] P5-05 Run release fixtures through Chromium, the Linux desktop package, EPUBCheck, Scribe, and the available
   reading systems; record exact versions and name unsupported or untested platforms (D-013).
-- [ ] P5-06 Write user help for the source format, folder backups, conflict choices, restore, handoff ownership, and
+- [x] P5-06 Write user help for the source format, folder backups, conflict choices, restore, handoff ownership, and
   late revisions. Help describes only implemented behaviour.
-- [ ] P5-07 Cut `0.1.0` only after every earlier gate passes or the maintainer explicitly accepts a named limitation;
+- [x] P5-07 Cut `0.1.0` only after every earlier gate passes or the maintainer explicitly accepts a named limitation;
   confirm GitHub private vulnerability reporting is enabled (D-015), publish an acknowledgement window, and update the
   changelog, handoff, security support table, and release evidence.
-- [ ] P5-08 Retire the inherited HTML/CSS/JS workspace, Stage, Inspector, and web-only assets once Prose owns its
+- [x] P5-08 Retire the inherited HTML/CSS/JS workspace, Stage, Inspector, and web-only assets once Prose owns its
   supported book workflows. Preserve an explicit recovery or export path for saved legacy projects before removing
   access to them. Keep shared modules that the manuscript and Scribe handoff workflows still use.
 

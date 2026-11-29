@@ -22,7 +22,7 @@ function findChrome() {
     throw new Error('browser not run: no Chrome or Chromium found on PATH or in CHROME');
 }
 
-function startServer({ mockNative = false } = {}) {
+function startServer({ mockNative = false, override = null } = {}) {
     const html = '<!doctype html><meta charset="utf-8"><title>Store test</title>' +
         '<script src="/src/store-schema.js"></script><script src="/src/book-recovery.js"></script>' +
         '<script src="/src/store.js"></script><script src="/src/filesync.js"></script><script src="/src/splice.js"></script>' +
@@ -35,6 +35,7 @@ function startServer({ mockNative = false } = {}) {
             return;
         }
         const pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+        if (override && override(req, res, pathname)) return;
         if (mockNative && pathname === '/__folder_bridge.js') {
             res.writeHead(200, { 'Content-Type': mime['.js'], 'Content-Security-Policy': csp });
             res.end('(' + installFolderBridgeFixture.toString() + ')()');
@@ -67,6 +68,7 @@ class CdpPipe {
         this.proc = proc;
         this.next = 1;
         this.pending = new Map();
+        this.listeners = new Set();
         this.buffer = '';
         proc.stdio[4].setEncoding('utf8');
         proc.stdio[4].on('data', (chunk) => this.receive(chunk));
@@ -74,6 +76,10 @@ class CdpPipe {
             this.pending.forEach((entry) => entry.reject(new Error('Chromium exited ' + code)));
             this.pending.clear();
         });
+    }
+    onEvent(fn) {
+        this.listeners.add(fn);
+        return () => this.listeners.delete(fn);
     }
     receive(chunk) {
         this.buffer += chunk;
@@ -83,7 +89,11 @@ class CdpPipe {
             this.buffer = this.buffer.slice(boundary + 1);
             if (!raw) continue;
             const message = JSON.parse(raw);
-            if (!message.id || !this.pending.has(message.id)) continue;
+            if (!message.id) {
+                this.listeners.forEach((fn) => fn(message));
+                continue;
+            }
+            if (!this.pending.has(message.id)) continue;
             const entry = this.pending.get(message.id);
             this.pending.delete(message.id);
             if (message.error) entry.reject(new Error(message.error.message));
@@ -793,13 +803,576 @@ async function verifyBookBinder() {
     await waitIdle();
 }
 
+async function verifyBookCorkboard() {
+    await openBookLibrary('starter');
+    const waitIdle = async () => {
+        for (let i = 0; i < 60 && bookLibraryBusy; i++) await new Promise((r) => setTimeout(r, 25));
+        if (bookLibraryBusy) throw new Error('Book library stayed busy');
+    };
+    const origCh1 = bookSourceFiles.get('01-the-empty-pier.md').text;
+    const origCh2 = bookSourceFiles.get('02-the-lantern.md').text;
+
+    bookCorkboardBtn.click();
+    if (bookCorkboard.hidden || !bookChapterSurfaces.hidden) {
+        throw new Error('Corkboard toggle did not show corkboard and hide chapter surfaces');
+    }
+    const cards = Array.from(bookCorkboardGroups.querySelectorAll('.book-corkboard-card'));
+    if (cards.length < 3) throw new Error('Corkboard did not show all scenes including scenes without a synopsis');
+    const missingTexts = Array.from(bookCorkboardGroups.querySelectorAll('.book-corkboard-missing')).map((el) => el.textContent);
+    if (!missingTexts.includes('No synopsis')) throw new Error('Corkboard omitted No synopsis label');
+    if (bookCorkboardGroups.textContent.includes('Mara keeps the shell')) {
+        throw new Error('Corkboard leaked private author note text');
+    }
+
+    const ch1Cards = Array.from(bookCorkboardGroups.querySelectorAll('.book-corkboard-card[data-path="01-the-empty-pier.md"]'));
+    const card1 = ch1Cards.at(-1);
+    const origCh2Count = Prose.parseChapter(origCh2, '02-the-lantern.md').scenes.length;
+    card1.focus();
+    card1.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    await new Promise((r) => setTimeout(r, 40));
+    if (!bookBinderStatus.textContent) throw new Error('Corkboard keyboard move did not announce result');
+    if (Prose.parseChapter(bookSourceFiles.get('02-the-lantern.md').text, '02-the-lantern.md').scenes.length !== origCh2Count + 1) {
+        throw new Error('Corkboard keyboard move did not move scene to next chapter');
+    }
+    bookCorkboardUndoBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    if (bookSourceFiles.get('01-the-empty-pier.md').text !== origCh1 ||
+        bookSourceFiles.get('02-the-lantern.md').text !== origCh2) {
+        throw new Error('Corkboard undo did not restore both chapters identically');
+    }
+
+    const dragCard = Array.from(bookCorkboardGroups.querySelectorAll('.book-corkboard-card[data-path="01-the-empty-pier.md"]')).at(-1);
+    const dropTarget = bookCorkboardGroups.querySelector('.book-corkboard-card[data-path="02-the-lantern.md"][data-scene-index="0"]');
+    const dt = new DataTransfer();
+    dragCard.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+    dropTarget.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    dropTarget.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    dragCard.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    if (Prose.parseChapter(bookSourceFiles.get('02-the-lantern.md').text, '02-the-lantern.md').scenes.length !== origCh2Count + 1) {
+        throw new Error('Corkboard drag-and-drop did not move scene');
+    }
+    bookCorkboardUndoBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    if (bookSourceFiles.get('01-the-empty-pier.md').text !== origCh1 ||
+        bookSourceFiles.get('02-the-lantern.md').text !== origCh2) {
+        throw new Error('Corkboard drag undo did not restore both chapters identically');
+    }
+
+    bookCorkboardBtn.click();
+    if (!bookCorkboard.hidden || bookChapterSurfaces.hidden) {
+        throw new Error('Closing corkboard did not restore chapter surfaces');
+    }
+}
+
+async function verifyBookFindReplace() {
+    await openBookLibrary('starter');
+    const waitIdle = async () => {
+        for (let i = 0; i < 60 && bookLibraryBusy; i++) await new Promise((r) => setTimeout(r, 25));
+        if (bookLibraryBusy) throw new Error('Book library stayed busy');
+    };
+    const origCh1 = bookSourceFiles.get('01-the-empty-pier.md').text;
+    const origCh2 = bookSourceFiles.get('02-the-lantern.md').text;
+
+    bookFindBtn.click();
+    if (bookFindPanel.hidden) throw new Error('Find panel did not open');
+    bookFindInput.value = 'Mara';
+    bookFindInput.dispatchEvent(new Event('input', { bubbles: true }));
+    bookReplaceInput.value = 'Nora';
+    bookReplaceInput.dispatchEvent(new Event('input', { bubbles: true }));
+    if (bookFindMatches.length < 4 || !bookFindResults.querySelector('.book-find-del')) {
+        throw new Error('Find panel did not preview multi-chapter matches and replacements');
+    }
+
+    if (!bookPreviewEnabled) bookPreviewBtn.click();
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    if (!bookPreviewContent.querySelector('.book-preview-match')) {
+        throw new Error('Reading preview did not highlight derived find matches');
+    }
+
+    bookReplaceAllBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    if (bookSourceFiles.get('01-the-empty-pier.md').text.includes('Mara') ||
+        !bookSourceFiles.get('01-the-empty-pier.md').text.includes('Nora') ||
+        bookSourceFiles.get('02-the-lantern.md').text.includes('Mara') ||
+        !bookSourceFiles.get('02-the-lantern.md').text.includes('Nora')) {
+        throw new Error('Replace all did not update both ordered chapters');
+    }
+    if ((await Store.loadBookIntents(bookLibraryConnection, bookLibrarySelect.value)).length !== 0) {
+        throw new Error('Replace all left an unfinalized intent');
+    }
+
+    bookBinderUndoBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    if (bookSourceFiles.get('01-the-empty-pier.md').text !== origCh1 ||
+        bookSourceFiles.get('02-the-lantern.md').text !== origCh2) {
+        throw new Error('Undo after replace all did not restore both chapters identically');
+    }
+    bookFindCloseBtn.click();
+    if (!bookFindPanel.hidden) throw new Error('Find panel did not close');
+}
+
+async function verifyBookHandoff() {
+    await openBookLibrary('starter');
+    const waitIdle = async () => {
+        for (let i = 0; i < 60 && bookLibraryBusy; i++) await new Promise((r) => setTimeout(r, 25));
+        if (bookLibraryBusy) throw new Error('Book library stayed busy');
+    };
+    const origCh1 = bookSourceFiles.get('01-the-empty-pier.md').text;
+    const origCh2 = bookSourceFiles.get('02-the-lantern.md').text;
+
+    bookHandoffBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    if (!bookHandoffModal.classList.contains('active')) throw new Error('Send to Scribe modal did not open');
+    bookHandoffExportBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    if (!lastBookHandoffExport || !lastBookHandoffExport.bytes || lastBookHandoffExport.bytes.length < 200) {
+        throw new Error('Handoff export did not produce EPUB bytes (status: ' + bookLibraryStatus.textContent +
+            ', diag: ' + bookHandoffDiagnostics.textContent + ', disabled: ' + bookHandoffExportBtn.disabled + ')');
+    }
+    if (bookSourceFiles.get('01-the-empty-pier.md').text !== origCh1 ||
+        bookSourceFiles.get('02-the-lantern.md').text !== origCh2) {
+        throw new Error('Handoff modified source chapters');
+    }
+    const handoffs = (await Store.loadHandoffs(bookLibraryConnection))
+        .filter((h) => h.bookId === bookLibrarySelect.value);
+    if (!handoffs.length || !handoffs[0].fingerprint.startsWith('sha256:') || !handoffs[0].scribeCommit) {
+        throw new Error('Handoff record was not saved to IndexedDB');
+    }
+    if (bookHandoffStatus.hidden || !bookHandoffStatus.textContent.includes('(current)')) {
+        throw new Error('Handoff status did not show current');
+    }
+    closeModal(bookHandoffModal);
+
+    // Editing a chapter must mark the sent EPUB stale without merging Scribe changes.
+    bookEditBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    bookChapterEditor.value += '\nRevised after handoff.\n';
+    bookChapterEditor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+    await runBookLibraryAction('Saving locally…', finishBookEditing);
+    await new Promise((r) => setTimeout(r, 60));
+    if (!bookHandoffStatus.classList.contains('book-handoff-stale') ||
+        !bookHandoffStatus.textContent.includes('stale')) {
+        throw new Error('Handoff status did not become stale after editing');
+    }
+
+    // Blocking diagnostic must prevent export and create no additional handoff record.
+    bookEditBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    bookChapterEditor.value += '\n[[unclosed note\n';
+    bookChapterEditor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+    await runBookLibraryAction('Saving locally…', finishBookEditing);
+    bookHandoffBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    if (!bookHandoffExportBtn.disabled) throw new Error('Export button stayed enabled with blocking diagnostic');
+    closeModal(bookHandoffModal);
+    const afterCount = (await Store.loadHandoffs(bookLibraryConnection))
+        .filter((h) => h.bookId === bookLibrarySelect.value).length;
+    if (afterCount !== handoffs.length) throw new Error('Blocked export created a handoff record');
+}
+
+async function verifyBookWordCounts() {
+    await openBookLibrary('starter');
+    const waitIdle = async () => {
+        for (let i = 0; i < 60 && bookLibraryBusy; i++) await new Promise((r) => setTimeout(r, 25));
+        if (bookLibraryBusy) throw new Error('Book library stayed busy');
+    };
+    if (bookWordCounts.hidden || !bookCountBook.textContent.includes('Book:') || !bookCountChapter.textContent.includes('Chapter:')) {
+        throw new Error('Word counts did not render for starter book');
+    }
+    const initialChapterText = bookCountChapter.textContent;
+    bookEditBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+
+    const text = bookChapterEditor.value;
+    const selStart = text.indexOf('Mara turned');
+    const selEnd = text.length;
+    bookChapterEditor.focus();
+    bookChapterEditor.setSelectionRange(selStart, selEnd);
+    bookChapterEditor.dispatchEvent(new Event('select', { bubbles: true }));
+    if (bookCountSelection.hidden || !bookCountSelection.textContent.includes('Selection:')) {
+        throw new Error('Selection word count did not appear');
+    }
+    if (!bookCountScene.textContent.startsWith('Scene 2:')) {
+        throw new Error('Active scene word count did not switch to Scene 2');
+    }
+
+    bookChapterEditor.value += ' Extra printable word.';
+    bookChapterEditor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+    await new Promise((r) => setTimeout(r, 240));
+    if (bookCountChapter.textContent === initialChapterText) {
+        throw new Error('Chapter word count did not update after live edit');
+    }
+    await runBookLibraryAction('Saving locally…', finishBookEditing);
+}
+
+async function verifyBookTargets() {
+    await openBookLibrary('starter');
+    const waitIdle = async () => {
+        for (let i = 0; i < 60 && bookLibraryBusy; i++) await new Promise((r) => setTimeout(r, 25));
+        if (bookLibraryBusy) throw new Error('Book library stayed busy');
+    };
+    const bookId = bookLibrarySelect.value;
+
+    bookTargetsBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    if (!bookTargetsModal.classList.contains('active')) throw new Error('Targets modal did not open');
+    const noteText = document.getElementById('bookTargetsPortabilityNote').textContent;
+    if (!noteText.includes('IndexedDB') || !noteText.includes('book folder')) {
+        throw new Error('Targets portability note is missing IndexedDB or book folder warning');
+    }
+
+    bookTargetInput.value = '500';
+    bookChapterTargetInput.value = '200';
+    bookTargetsForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    if (!bookCountBook.textContent.includes('/ 500') || !bookCountChapter.textContent.includes('/ 200')) {
+        throw new Error('Word count bar did not reflect saved targets: ' + bookCountBook.textContent + ' / ' + bookCountChapter.textContent);
+    }
+    const stored = await Store.loadTarget(bookLibraryConnection, bookId);
+    if (!stored || stored.bookTarget !== 500 || stored.chapterTargets['01-the-empty-pier.md'] !== 200) {
+        throw new Error('Targets did not persist in IndexedDB targets store');
+    }
+    closeModal(bookTargetsModal);
+
+    await runBookLibraryAction('Reloading book…', (db) => loadBookLibrarySelection(db, true));
+    if (!bookCountBook.textContent.includes('/ 500') || !bookCountChapter.textContent.includes('/ 200')) {
+        throw new Error('Targets did not reload from IndexedDB');
+    }
+
+    bookEditBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    bookChapterEditor.value += '\nAdded words for daily target tracking.\n';
+    bookChapterEditor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+    await runBookLibraryAction('Saving locally…', finishBookEditing);
+    await new Promise((r) => setTimeout(r, 60));
+
+    const todayKey = Stats.localDateKey(Date.now());
+    const afterSave = await Store.loadTarget(bookLibraryConnection, bookId);
+    if (!afterSave.daily[todayKey] || afterSave.daily[todayKey].netWords <= 0) {
+        throw new Error('Daily history did not record positive net words after save');
+    }
+    bookTargetsBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    if (!bookTargetsStreak.textContent.includes('1 day')) {
+        throw new Error('Targets streak did not update to 1 day: ' + bookTargetsStreak.textContent);
+    }
+    closeModal(bookTargetsModal);
+
+    // P4-02 failure isolation: failure to load statistics must never block opening or editing.
+    const originalLoadTarget = Store.loadTarget;
+    Store.loadTarget = () => Promise.reject(new Error('Simulated targets failure'));
+    try {
+        const reopened = await openBookLibrary('starter');
+        if (!reopened || !bookSourceFiles.size) {
+            throw new Error('Failed target load blocked opening the manuscript');
+        }
+        bookTargetsBtn.click();
+        await new Promise((r) => setTimeout(r, 40));
+        if (bookTargetsError.hidden || !bookTargetsError.textContent) {
+            throw new Error('Targets modal did not display non-blocking error banner');
+        }
+        closeModal(bookTargetsModal);
+
+        bookEditBtn.click();
+        await new Promise((r) => setTimeout(r, 40));
+        await waitIdle();
+        if (!bookEditing) throw new Error('Failed target load blocked opening the chapter editor');
+        bookChapterEditor.value += '\nEditable while stats unavailable.\n';
+        bookChapterEditor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+        const saved = await runBookLibraryAction('Saving locally…', finishBookEditing);
+        if (!saved) throw new Error('Failed target load blocked saving the manuscript');
+    } finally {
+        Store.loadTarget = originalLoadTarget;
+    }
+}
+
+async function verifyBookVersions() {
+    await openBookLibrary('starter');
+    const waitIdle = async () => {
+        for (let i = 0; i < 60 && bookLibraryBusy; i++) await new Promise((r) => setTimeout(r, 25));
+        if (bookLibraryBusy) throw new Error('Book library stayed busy');
+    };
+    const bookId = bookLibrarySelect.value;
+    const origCh1 = bookSourceFiles.get('01-the-empty-pier.md').text;
+    const origCh2 = bookSourceFiles.get('02-the-lantern.md').text;
+
+    bookVersionsBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    if (!bookVersionsModal.classList.contains('active')) throw new Error('Book versions modal did not open');
+    bookVersionName.value = 'Before edits';
+    bookVersionForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    await waitIdle();
+    const initialVersions = await Store.loadBookVersions(bookLibraryConnection, bookId);
+    if (!initialVersions.some((v) => v.name === 'Before edits')) {
+        throw new Error('Manual snapshot was not saved to bookVersions');
+    }
+    closeModal(bookVersionsModal);
+
+    // Edit chapter 1 (modify scene 1 and add a new scene) and chapter 2.
+    bookEditBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    bookChapterEditor.value = origCh1.replace('silver line', 'golden line') + '\n* * *\n= Added scene\nA new scene at the end.\n';
+    bookChapterEditor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+    await runBookLibraryAction('Saving locally…', finishBookEditing);
+
+    bookSourceSelect.value = '02-the-lantern.md';
+    bookSourceSelect.dispatchEvent(new Event('change'));
+    bookEditBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    bookChapterEditor.value = origCh2 + '\nEdited chapter two.\n';
+    bookChapterEditor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+    await runBookLibraryAction('Saving locally…', finishBookEditing);
+
+    // Open versions modal, compare 'Before edits', then preview and confirm multi-file restore.
+    bookVersionsBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    bookVersionsList.querySelector('.book-version-compare-btn').click();
+    await new Promise((r) => setTimeout(r, 60));
+    if (bookVersionComparePane.hidden ||
+        !bookVersionComparePane.textContent.includes('01-the-empty-pier.md') ||
+        !bookVersionComparePane.textContent.includes('02-the-lantern.md') ||
+        !bookVersionComparePane.textContent.includes('modified') ||
+        !bookVersionComparePane.textContent.includes('added')) {
+        throw new Error('Scene-aware comparison did not show both affected chapters and scene diffs');
+    }
+
+    bookVersionsList.querySelector('.book-version-restore-btn').click();
+    await new Promise((r) => setTimeout(r, 60));
+    if (bookVersionRestorePane.hidden ||
+        !bookVersionRestoreFiles.textContent.includes('01-the-empty-pier.md') ||
+        !bookVersionRestoreFiles.textContent.includes('02-the-lantern.md') ||
+        bookVersionRestoreConfirmBtn.disabled) {
+        throw new Error('Restore preview did not list all affected files or kept confirm disabled');
+    }
+
+    bookVersionRestoreConfirmBtn.click();
+    await new Promise((r) => setTimeout(r, 60));
+    await waitIdle();
+
+    const restoredSnap = await Store.loadBook(bookLibraryConnection, bookId);
+    if (restoredSnap.files.find((f) => f.path === '01-the-empty-pier.md').text !== origCh1 ||
+        restoredSnap.files.find((f) => f.path === '02-the-lantern.md').text !== origCh2) {
+        throw new Error('Multi-file restore did not restore both chapters identically');
+    }
+    const afterVersions = await Store.loadBookVersions(bookLibraryConnection, bookId);
+    const safety = afterVersions.find((v) => v.name === 'Before restore (Before edits)');
+    if (!safety) throw new Error('Restore did not create a safety version of the replaced state');
+    const safetySnap = await Store.loadBookVersion(bookLibraryConnection, safety.id);
+    if (!safetySnap.files.find((f) => f.path === '01-the-empty-pier.md').text.includes('golden line')) {
+        throw new Error('Safety snapshot did not preserve the replaced edits');
+    }
+    closeModal(bookVersionsModal);
+
+    await runBookLibraryAction('Reloading book…', (db) => loadBookLibrarySelection(db, true));
+    if ((await Store.loadBookVersions(bookLibraryConnection, bookId)).length < 2) {
+        throw new Error('Book versions did not survive reload');
+    }
+}
+
+async function verifyBookVersionDiskGuard() {
+    const probe = window.folderBridgeFixture;
+    const db = bookLibraryConnection;
+    const bookId = bookLibrarySelect.value;
+
+    if (!activeBookFolders.has(bookId)) {
+        bookFolderLinkBtn.click();
+        while (bookLibraryBusy) await new Promise((r) => setTimeout(r, 25));
+    }
+
+    // Create a snapshot, edit working copy, then simulate a newer disk change in the linked folder.
+    await Store.createBookVersion(db, BookVersions.makeRecord((await Store.loadBook(db, bookId)).book,
+        'guard-snap', Date.now(), { name: 'Guard snapshot' }));
+    const current = await Store.loadBook(db, bookId);
+    const ch = current.files.find((f) => f.role === 'chapter');
+    await Store.applyBookChange(db, {
+        bookId, expectedRevision: current.book.revision, now: Date.now() + 5,
+        putFiles: [{ ...ch, text: ch.text + '\nLocal working copy edit.\n' }], removePaths: []
+    });
+    await openBookLibrary();
+
+    const diskCh = probe.contents.get(ch.path) || { path: ch.path, kind: 'text', text: ch.text };
+    const originalDiskText = diskCh.text;
+    probe.contents.set(ch.path, { ...diskCh, text: originalDiskText + '\nNewer disk edit.\n' });
+
+    bookVersionsBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    const restoreBtn = Array.from(bookVersionsList.querySelectorAll('.script-item'))
+        .find((row) => row.textContent.includes('Guard snapshot'))
+        .querySelector('.book-version-restore-btn');
+    restoreBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    if (bookVersionRestoreDiskWarning.hidden ||
+        !bookVersionRestoreDiskWarning.textContent.includes(ch.path) ||
+        !bookVersionRestoreConfirmBtn.disabled) {
+        throw new Error('Restore preview did not block when linked folder had a newer disk change');
+    }
+    if (probe.contents.get(ch.path).text !== originalDiskText + '\nNewer disk edit.\n') {
+        throw new Error('Version restore guard modified the disk file');
+    }
+    closeModal(bookVersionsModal);
+}
+
+async function verifyBookNarration() {
+    await openBookLibrary('starter');
+    const bookId = bookLibrarySelect.value;
+    if (!bookCountNarration.textContent.includes('150 wpm')) {
+        throw new Error('Default narration rate 150 wpm did not render: ' + bookCountNarration.textContent);
+    }
+
+    const beforeSnap = await Store.loadBook(bookLibraryConnection, bookId);
+    const beforeTexts = new Map(beforeSnap.files.map((f) => [f.path, f.text]));
+
+    bookTargetsBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    if (bookNarrationWpmInput.value !== '150') {
+        throw new Error('Narration WPM input did not initialize to 150');
+    }
+    bookNarrationWpmInput.value = '250';
+    bookTargetsForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 60));
+
+    if (!bookCountNarration.textContent.includes('250 wpm') ||
+        !bookNarrationBook.textContent.includes('250 wpm')) {
+        throw new Error('Narration estimates did not update to 250 wpm');
+    }
+    closeModal(bookTargetsModal);
+
+    const afterSnap = await Store.loadBook(bookLibraryConnection, bookId);
+    for (const file of afterSnap.files) {
+        if (beforeTexts.get(file.path) !== file.text) {
+            throw new Error('Narration estimate modified source file ' + file.path);
+        }
+    }
+}
+
+async function verifyBookMarkdownExport() {
+    await openBookLibrary('starter');
+    const waitIdle = async () => {
+        for (let i = 0; i < 60 && bookLibraryBusy; i++) await new Promise((r) => setTimeout(r, 25));
+        if (bookLibraryBusy) throw new Error('Book library stayed busy');
+    };
+    const bookId = bookLibrarySelect.value;
+    let beforeSnap = await Store.loadBook(bookLibraryConnection, bookId);
+    const ch1 = beforeSnap.files.find((f) => f.path === '01-the-empty-pier.md');
+    if (ch1 && ch1.text.includes('[[unclosed note')) {
+        await Store.applyBookChange(bookLibraryConnection, {
+            bookId,
+            expectedRevision: beforeSnap.book.revision,
+            now: Date.now(),
+            putFiles: [{ ...ch1, text: ch1.text.replace('\n[[unclosed note\n', '\n') }],
+            removePaths: []
+        });
+        await openBookLibrary('starter');
+        beforeSnap = await Store.loadBook(bookLibraryConnection, bookId);
+    }
+    const beforeTexts = new Map(beforeSnap.files.map((f) => [f.path, f.text]));
+
+    bookExportBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    if (!bookExportModal.classList.contains('active') ||
+        bookExportIncludeNotes.checked || bookExportIncludeSynopses.checked || bookExportIncludeBoneyards.checked) {
+        throw new Error('Export modal did not open with private mark toggles unchecked by default');
+    }
+
+    bookExportMarkdownBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    if (!lastBookMarkdownExport || lastBookMarkdownExport.fileName !== 'the-lantern-at-low-tide.md' ||
+        !lastBookMarkdownExport.markdown.includes('# The Harbour') ||
+        !lastBookMarkdownExport.markdown.includes('# The Empty Pier') ||
+        !lastBookMarkdownExport.markdown.includes('# The Lantern') ||
+        lastBookMarkdownExport.markdown.includes('Mara finds a message') ||
+        lastBookMarkdownExport.markdown.includes('Mara keeps the shell')) {
+        throw new Error('Default combined Markdown export omitted content or leaked private marks');
+    }
+
+    bookExportIncludeNotes.checked = true;
+    bookExportIncludeSynopses.checked = true;
+    bookExportMarkdownBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+    if (!lastBookMarkdownExport.markdown.includes('Mara finds a message') ||
+        !lastBookMarkdownExport.markdown.includes('Mara keeps the shell')) {
+        throw new Error('Opt-in combined Markdown export did not include selected notes/synopses');
+    }
+    closeModal(bookExportModal);
+
+    const afterSnap = await Store.loadBook(bookLibraryConnection, bookId);
+    for (const file of afterSnap.files) {
+        if (beforeTexts.get(file.path) !== file.text) {
+            throw new Error('Combined Markdown export modified source file ' + file.path);
+        }
+    }
+}
+
+async function verifyBookDocxExport() {
+    await openBookLibrary('starter');
+    const waitIdle = async () => {
+        for (let i = 0; i < 60 && bookLibraryBusy; i++) await new Promise((r) => setTimeout(r, 25));
+        if (bookLibraryBusy) throw new Error('Book library stayed busy');
+    };
+    const bookId = bookLibrarySelect.value;
+    const beforeSnap = await Store.loadBook(bookLibraryConnection, bookId);
+    const beforeTexts = new Map(beforeSnap.files.map((f) => [f.path, f.text]));
+
+    bookExportBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    bookExportDocxBtn.click();
+    await new Promise((r) => setTimeout(r, 40));
+    await waitIdle();
+
+    if (!lastBookDocxExport || lastBookDocxExport.fileName !== 'the-lantern-at-low-tide.docx' ||
+        !(lastBookDocxExport.bytes instanceof Uint8Array) || lastBookDocxExport.bytes.length < 500) {
+        throw new Error('Word .docx export did not produce expected archive');
+    }
+    const parsed = await Docx.read(lastBookDocxExport.bytes);
+    if (parsed.title !== 'The Lantern at Low Tide' || parsed.creator !== 'Plainchant Prose' || parsed.language !== 'en') {
+        throw new Error('Exported .docx metadata mismatch');
+    }
+    const headings = parsed.blocks.filter((b) => b.type === 'heading').map((b) => b.text);
+    if (!headings.includes('The Harbour') || !headings.includes('The Empty Pier') || !headings.includes('The Lantern')) {
+        throw new Error('Exported .docx omitted part or chapter headings: ' + headings.join(', '));
+    }
+    const paras = parsed.blocks.filter((b) => b.type === 'para').map((b) => b.html).join('\n');
+    if (!paras.includes('<em>three winters</em>') || !paras.includes('<strong>once</strong>') ||
+        !parsed.blocks.some((b) => b.type === 'quote') || !parsed.blocks.some((b) => b.type === 'break') ||
+        paras.includes('Mara finds a message') || paras.includes('Mara keeps the shell')) {
+        throw new Error('Exported .docx omitted formatted content or leaked private marks');
+    }
+    closeModal(bookExportModal);
+
+    const afterSnap = await Store.loadBook(bookLibraryConnection, bookId);
+    for (const file of afterSnap.files) {
+        if (beforeTexts.get(file.path) !== file.text) {
+            throw new Error('Word .docx export modified source file ' + file.path);
+        }
+    }
+}
+
 async function main() {
     if (typeof csp !== 'string' || !csp) throw new Error('src-tauri/tauri.conf.json has no page CSP');
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'prose-store-browser-'));
     const server = await startServer();
     const origin = 'http://127.0.0.1:' + server.address().port;
     const proc = child.spawn(findChrome(), ['--headless=new', '--no-sandbox', '--disable-gpu',
-        '--disable-dev-shm-usage', '--user-data-dir=' + profile, '--remote-debugging-pipe', 'about:blank'],
+        '--disable-extensions', '--disable-dev-shm-usage', '--user-data-dir=' + profile, '--remote-debugging-pipe', 'about:blank'],
     { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
     let stderr = '';
     proc.stderr.on('data', function (chunk) { stderr += chunk; });
@@ -881,7 +1454,7 @@ async function main() {
         const sampleCheck = `(async () => {
             if (!isBookWorkspace() || bookWorkspace.tagName !== 'MAIN' || bookLibrarySelect.value !== 'plainchant-prose-starter' ||
                 bookLibrarySelect.options.length !== 1 || bookSourceSelect.value !== '01-the-empty-pier.md' ||
-                !bookLibrarySource.textContent.startsWith('# The Empty Pier') || editor.value || bookEditBtn.hidden ||
+                !bookLibrarySource.textContent.startsWith('# The Empty Pier') || bookEditBtn.hidden ||
                 !bookFocusBtn.hidden || !bookFolderControls.hidden) {
                 throw new Error('Fresh launch did not open the sample chapter');
             }
@@ -1065,7 +1638,7 @@ async function main() {
             if (file.text !== raw) throw new Error('Typing helper undo failed to restore exact chapter bytes');
         })()`);
         console.log('  ok   book editor: typing helpers insert Prose marks and undo to exact source');
-        await evaluate(cdp, reopened.session, `(() => {
+        await evaluate(cdp, reopened.session, `(async () => {
             bookWorkspace.querySelector('header').click();
             bookWorkspace.querySelector('aside').click();
             bookWorkspace.click();
@@ -1074,6 +1647,9 @@ async function main() {
                 throw new Error('The Books workspace or chapter editor was dismissed');
             }
             document.getElementById('bookLegacyBtn').click();
+            for (let i = 0; i < 40 && !libraryModal.classList.contains('active'); i++) {
+                await new Promise((r) => setTimeout(r, 25));
+            }
             if (!libraryModal.classList.contains('active')) throw new Error('Legacy projects did not open explicitly');
             libraryModal.click();
             if (libraryModal.classList.contains('active') || !isBookWorkspace() || bookChapterEditor.readOnly) {
@@ -1152,63 +1728,70 @@ async function main() {
             await Store.applyBookChange(bookLibraryConnection, { bookId: starter.book.id,
                 expectedRevision: starter.book.revision, now: Date.now(),
                 putFiles: [{ ...file, text: file.text + '\\nA saved sample edit.\\n' }], removePaths: [] });
+            const v2db = await Store.open(indexedDB);
             const original = Project.pack(Project.starter());
-            await Store.write(scriptDb, { put: [{ id: 'old-demo', title: 'Old demo', content: original, updatedAt: Date.now() }],
-                meta: { currentScriptId: 'old-demo' } });
+            await Store.write(v2db, {
+                put: [{ id: 'old-demo', title: 'Old demo', content: original, updatedAt: Date.now() }],
+                meta: { currentScriptId: 'old-demo' }
+            });
+            v2db.close();
         })()`);
         const oldDemo = await page(cdp, appUrl, appReady);
         await evaluate(cdp, oldDemo.session, `(async () => {
-            if (!isBookWorkspace() || editor.value || !getScripts()['old-demo']) {
-                throw new Error('Startup showed the old HTML demo or removed its legacy record');
+            if (!isBookWorkspace() || document.getElementById('stageFrame')) {
+                throw new Error('Retired Stage workspace appeared on startup');
             }
             document.getElementById('bookHelpBtn').click();
             document.getElementById('helpLoadStarter').click();
             while (bookLibraryBusy) await new Promise((resolve) => setTimeout(resolve, 10));
             if (bookLibrarySelect.options.length !== 2 || bookLibrarySelect.value !== 'plainchant-prose-starter' ||
                 !bookLibrarySource.textContent.includes('A saved sample edit.')) throw new Error('Help reset or duplicated the starter');
-            bookEditBtn.click();
-            while (bookLibraryBusy) await new Promise((resolve) => setTimeout(resolve, 10));
-            const end = bookChapterEditor.value.length;
-            bookChapterEditor.setRangeText('Saved on navigation.\\n', end, end, 'end');
-            bookChapterEditor.dispatchEvent(new InputEvent('input', { inputType: 'insertText', bubbles: true }));
-            document.getElementById('bookLegacyBtn').click();
-            document.querySelector('#library-list .script-open').click();
-            for (let attempt = 0; libraryModal.classList.contains('active') && attempt < 10; attempt++) {
-                await new Promise((resolve) => setTimeout(resolve, 10));
-            }
-            if (isBookWorkspace() || !editor.value.includes('Studio Landing Page')) {
-                throw new Error('Opening a saved legacy project did not enter the compatibility workspace');
-            }
-            const savedStarter = await Store.loadBook(bookLibraryConnection, 'plainchant-prose-starter');
-            if (bookEditing || !savedStarter.files.find((file) => file.path === '01-the-empty-pier.md').text.includes('Saved on navigation.')) {
-                throw new Error('Leaving the Books workspace did not save and release the edit');
-            }
-            document.getElementById('bookLibraryBtn').click();
-            while (bookLibraryBusy) await new Promise((resolve) => setTimeout(resolve, 10));
-            if (!isBookWorkspace()) throw new Error('The legacy File menu could not return to Books');
+            const v2db = await Store.open(indexedDB);
             const modified = Project.starter();
             modified.html = modified.html.replace('Studio Landing Page', 'Writer legacy page');
-            await Store.write(scriptDb, { put: [{ id: 'old-demo', title: 'Writer legacy page',
-                content: Project.pack(modified), updatedAt: Date.now() }] });
+            await Store.write(v2db, {
+                put: [{ id: 'old-demo', title: 'Writer legacy page', content: Project.pack(modified), updatedAt: Date.now() }]
+            });
+            await Store.putAssets(v2db, 'old-demo', { 'images/dot.bin': new Blob([new Uint8Array([1, 2, 3, 4])]) });
+            v2db.close();
         })()`);
         const editedLegacy = await page(cdp, appUrl, appReady);
-        const resumed = await evaluate(cdp, editedLegacy.session,
-            `!isBookWorkspace() && getComputedStyle(bookWorkspace).display === 'none' && editor.value.includes('Writer legacy page')`);
-        if (!resumed) throw new Error('Startup failed to resume an edited legacy project');
         await evaluate(cdp, editedLegacy.session, `(async () => {
-            await importFiles([new File(['# A loose chapter\\n'], 'chapter.md', { type: 'text/markdown' })]);
-            const id = currentScriptId;
-            await whenSaved();
-            editor.value += '\\nSaved before Books.\\n';
-            editor.dispatchEvent(new Event('input', { bubbles: true }));
-            await openBookLibrary();
-            await whenSaved();
-            const scripts = (await Store.loadAll(scriptDb)).scripts;
-            if (!isBookWorkspace() || !Project.unpack(scripts[id].content).entries['chapter.md'].includes('Saved before Books.')) {
-                throw new Error('Entering Books did not save the edited legacy Markdown file');
+            if (!isBookWorkspace() || !document.getElementById('notice').textContent.includes('Legacy projects')) {
+                throw new Error('Books workspace did not stay active or did not announce saved legacy projects');
             }
+            document.getElementById('bookLegacyBtn').click();
+            for (let i = 0; i < 40 && !document.querySelector('#library-list .script-item'); i++) {
+                await new Promise((r) => setTimeout(r, 25));
+            }
+            const exportBtn = Array.from(document.querySelectorAll('#library-list button'))
+                .find((b) => b.textContent === 'Export ZIP');
+            if (!exportBtn) throw new Error('Legacy recovery Export ZIP button missing');
+            exportBtn.click();
+            for (let i = 0; i < 40 && !lastLegacyExport; i++) {
+                await new Promise((r) => setTimeout(r, 25));
+            }
+            if (!lastLegacyExport) throw new Error('Legacy export failed: ' + libraryStatus.textContent);
+            const zipEntries = Zip.list(lastLegacyExport.bytes);
+            const htmlEntry = zipEntries.find((e) => e.path === 'index.html');
+            const binEntry = zipEntries.find((e) => e.path === 'images/dot.bin');
+            if (!htmlEntry || !new TextDecoder().decode(htmlEntry.data).includes('Writer legacy page') ||
+                !binEntry || binEntry.data.length !== 4) {
+                throw new Error('Legacy ZIP export missing expected text or binary asset');
+            }
+            const delBtn = Array.from(document.querySelectorAll('#library-list button'))
+                .find((b) => b.textContent === 'Delete forever');
+            delBtn.click();
+            document.getElementById('confirmOkBtn').click();
+            for (let i = 0; i < 40 && document.querySelector('#library-list .script-item'); i++) {
+                await new Promise((r) => setTimeout(r, 25));
+            }
+            if (document.querySelector('#library-list .script-item')) {
+                throw new Error('Legacy project was not deleted after confirmation');
+            }
+            document.querySelector('#library-modal [data-close]').click();
         })()`);
-        console.log('  ok   starter book: unchanged legacy demo skipped, edited legacy source resumed, and sample edits retained');
+        console.log('  ok   starter book: unchanged legacy demo skipped, saved legacy project exports ZIP cleanly, and sample edits retained');
         const nativeServer = await startServer({ mockNative: true });
         try {
             const nativeUrl = 'http://127.0.0.1:' + nativeServer.address().port + '/app.html';
@@ -1240,6 +1823,7 @@ async function main() {
                 throw new Error('Established baseline did not survive restart without a folder grant');
             }
             await evaluate(cdp, relaunched.session, '(' + verifyFolderRecovery.toString() + ')()');
+            await evaluate(cdp, relaunched.session, '(' + verifyBookVersionDiskGuard.toString() + ')()');
             await cdp.send('Target.closeTarget', { targetId: relaunched.targetId });
         } finally {
             await new Promise((resolve) => setupServer.close(resolve));
@@ -1250,7 +1834,740 @@ async function main() {
         await evaluate(cdp, binderPage.session, '(' + verifyBookBinder.toString() + ')()');
         await cdp.send('Target.closeTarget', { targetId: binderPage.targetId });
         console.log('  ok   book binder: renders parts, chapters, scenes, reorders index and cross-chapter scenes, undoes identically, and follows live edits');
-        const total = checks.length + persistence.length + sync.length + transfer.length + 21;
+        const corkboardPage = await page(cdp, appUrl, appReady);
+        await evaluate(cdp, corkboardPage.session, '(' + verifyBookCorkboard.toString() + ')()');
+        await cdp.send('Target.closeTarget', { targetId: corkboardPage.targetId });
+        console.log('  ok   book corkboard: renders synopses and missing-synopsis cards, reorders via drag and keyboard, announces, and undoes identically');
+        const findPage = await page(cdp, appUrl, appReady);
+        await evaluate(cdp, findPage.session, '(' + verifyBookFindReplace.toString() + ')()');
+        await cdp.send('Target.closeTarget', { targetId: findPage.targetId });
+        console.log('  ok   book find: searches ordered chapters, derives preview highlights, replaces atomically, and undoes identically');
+        const handoffPage = await page(cdp, appUrl, appReady);
+        await evaluate(cdp, handoffPage.session, '(' + verifyBookHandoff.toString() + ')()');
+        await cdp.send('Target.closeTarget', { targetId: handoffPage.targetId });
+        console.log('  ok   book handoff: exports EPUB 3.3 without touching source, records IndexedDB handoff, detects staleness, and gates blocking errors');
+        const statsPage = await page(cdp, appUrl, appReady);
+        await evaluate(cdp, statsPage.session, '(' + verifyBookWordCounts.toString() + ')()');
+        await cdp.send('Target.closeTarget', { targetId: statsPage.targetId });
+        console.log('  ok   book stats: counts book, chapter, active scene, and printable selection words live');
+        const targetsPage = await page(cdp, appUrl, appReady);
+        await evaluate(cdp, targetsPage.session, '(' + verifyBookTargets.toString() + ')()');
+        await cdp.send('Target.closeTarget', { targetId: targetsPage.targetId });
+        console.log('  ok   book targets: saves book/chapter targets and daily history in IndexedDB, and never blocks manuscript open/edit on failure');
+        const versionsPage = await page(cdp, appUrl, appReady);
+        await evaluate(cdp, versionsPage.session, '(' + verifyBookVersions.toString() + ')()');
+        await cdp.send('Target.closeTarget', { targetId: versionsPage.targetId });
+        console.log('  ok   book versions: manual snapshots, scene-aware compare, multi-file restore preview with safety snapshot, and disk-change guard');
+        const narrationPage = await page(cdp, appUrl, appReady);
+        await evaluate(cdp, narrationPage.session, '(' + verifyBookNarration.toString() + ')()');
+        await cdp.send('Target.closeTarget', { targetId: narrationPage.targetId });
+        const narrationReloaded = await page(cdp, appUrl, appReady);
+        await evaluate(cdp, narrationReloaded.session, `(async () => {
+            await openBookLibrary('starter');
+            if (settings.narrationWpm !== 250 || !bookCountNarration.textContent.includes('250 wpm')) {
+                throw new Error('Custom narration reading rate did not survive reload: ' +
+                    settings.narrationWpm + ' / ' + bookCountNarration.textContent);
+            }
+            setSetting('narrationWpm', Narration.DEFAULT_WPM);
+        })()`);
+        await cdp.send('Target.closeTarget', { targetId: narrationReloaded.targetId });
+        console.log('  ok   book narration: defaults to 150 wpm, persists custom reading rate across reload, and never alters source files');
+        const exportPage = await page(cdp, appUrl, appReady);
+        await evaluate(cdp, exportPage.session, '(' + verifyBookMarkdownExport.toString() + ')()');
+        await cdp.send('Target.closeTarget', { targetId: exportPage.targetId });
+        console.log('  ok   book export: builds combined Markdown without notes/synopses/boneyards unless opted in, leaving source unchanged');
+        const docxExportPage = await page(cdp, appUrl, appReady);
+        await evaluate(cdp, docxExportPage.session, '(' + verifyBookDocxExport.toString() + ')()');
+        await cdp.send('Target.closeTarget', { targetId: docxExportPage.targetId });
+        console.log('  ok   book docx export: builds minimal OOXML .docx surviving hostile Docx.read self-parse, leaving source unchanged');
+
+        let pwaMode = 'baseline';
+        const pwaServer = await startServer({
+            override: (req, res, pathname) => {
+                if (pathname === '/__seed_caches.html') {
+                    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': csp, 'Cache-Control': 'no-store' });
+                    res.end('<!doctype html><meta charset="utf-8"><title>Seed</title><script nonce="plainchant-prose-stage">window.__seedDone = true;</script>');
+                    return true;
+                }
+                if (pwaMode === 'fail-update') {
+                    if (pathname === '/sw.js') {
+                        const swText = fs.readFileSync(path.join(root, 'sw.js'), 'utf8').replace("'plainchant-prose-v15'", "'plainchant-prose-v99-fail'");
+                        res.writeHead(200, { 'Content-Type': mime['.js'], 'Content-Security-Policy': csp, 'Cache-Control': 'no-store' });
+                        res.end(swText);
+                        return true;
+                    }
+                    if (pathname === '/src/narration.js') {
+                        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+                        res.end('Injected 500');
+                        return true;
+                    }
+                } else if (pwaMode === 'upgrade-v99' || pwaMode === 'refresh-v99' || pwaMode === 'outage-503') {
+                    if (pathname === '/sw.js') {
+                        const swText = fs.readFileSync(path.join(root, 'sw.js'), 'utf8').replace("'plainchant-prose-v15'", "'plainchant-prose-v99'");
+                        res.writeHead(200, { 'Content-Type': mime['.js'], 'Content-Security-Policy': csp, 'Cache-Control': 'no-store' });
+                        res.end(swText);
+                        return true;
+                    }
+                    if (pathname === '/app.html') {
+                        if (pwaMode === 'outage-503') {
+                            res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+                            res.end('Service Unavailable');
+                            return true;
+                        }
+                        const tag = pwaMode === 'refresh-v99' ? 'v99-refreshed' : 'v99';
+                        const appText = fs.readFileSync(path.join(root, 'app.html'), 'utf8').replace('<html lang="en">', '<html lang="en" data-sw-version="' + tag + '">');
+                        res.writeHead(200, { 'Content-Type': mime['.html'], 'Content-Security-Policy': csp, 'Cache-Control': 'no-store' });
+                        res.end(appText);
+                        return true;
+                    }
+                }
+                return false;
+            }
+        });
+        try {
+            const pwaOrigin = 'http://127.0.0.1:' + pwaServer.address().port;
+            const pwaUrl = pwaOrigin + '/app.html';
+            const seenUrls = [];
+            const offNet = cdp.onEvent((msg) => {
+                if (msg.method === 'Network.requestWillBeSent' && msg.params && msg.params.request && msg.params.request.url) {
+                    seenUrls.push(msg.params.request.url);
+                }
+            });
+            try {
+                const seedPage = await page(cdp, pwaOrigin + '/__seed_caches.html', 'Boolean(window.__seedDone)');
+                await evaluate(cdp, seedPage.session, `(async () => {
+                    const oldProse = await caches.open('plainchant-prose-v1');
+                    await oldProse.put('/app.html', new Response('stale v1', { headers: { 'Content-Type': 'text/html' } }));
+                    const sibling = await caches.open('plainchant-web-v1');
+                    await sibling.put('/sibling.txt', new Response('sibling-keep', { headers: { 'Content-Type': 'text/plain' } }));
+                })()`);
+                await cdp.send('Target.closeTarget', { targetId: seedPage.targetId });
+
+                const pwaCreated = await cdp.send('Target.createTarget', { url: 'about:blank' });
+                const pwaAttached = await cdp.send('Target.attachToTarget', { targetId: pwaCreated.targetId, flatten: true });
+                const pwaSession = pwaAttached.sessionId;
+                await cdp.send('Runtime.enable', {}, pwaSession);
+                await cdp.send('Network.enable', {}, pwaSession);
+                await cdp.send('Page.enable', {}, pwaSession);
+                await cdp.send('Page.navigate', { url: pwaUrl }, pwaSession);
+                const deadlineReady = Date.now() + 10000;
+                while (Date.now() < deadlineReady) {
+                    if (await evaluate(cdp, pwaSession, appReady)) break;
+                    await new Promise((resolve) => setTimeout(resolve, 50));
+                }
+                if (!(await evaluate(cdp, pwaSession, appReady))) throw new Error('PWA page did not become ready');
+
+                const manifestCheck = await cdp.send('Page.getAppManifest', {}, pwaSession);
+                if (manifestCheck.errors && manifestCheck.errors.length) {
+                    throw new Error('CDP Page.getAppManifest reported errors: ' + JSON.stringify(manifestCheck.errors));
+                }
+                await evaluate(cdp, pwaSession, `(async () => {
+                    await navigator.serviceWorker.ready;
+                    const deadline = Date.now() + 5000;
+                    while (true) {
+                        const keys = await caches.keys();
+                        if (keys.includes('plainchant-prose-v15') && !keys.includes('plainchant-prose-v1')) break;
+                        if (Date.now() >= deadline) throw new Error('Service worker cache migration did not complete: ' + keys.join(','));
+                        await new Promise((r) => setTimeout(r, 30));
+                    }
+                    const keys = await caches.keys();
+                    if (!keys.includes('plainchant-web-v1')) throw new Error('Sibling app cache was deleted during Prose activation');
+                    const siblingCache = await caches.open('plainchant-web-v1');
+                    const siblingRes = await siblingCache.match('/sibling.txt');
+                    if (!siblingRes || await siblingRes.text() !== 'sibling-keep') throw new Error('Sibling app cache entry was altered');
+
+                    const manifestRes = await fetch('manifest.webmanifest');
+                    if (!manifestRes.ok) throw new Error('manifest.webmanifest HTTP ' + manifestRes.status);
+                    const mf = await manifestRes.json();
+                    if (mf.id !== './app.html' || mf.scope !== './' || mf.start_url !== './app.html' || mf.display !== 'standalone') {
+                        throw new Error('Unexpected manifest fields: ' + JSON.stringify(mf));
+                    }
+                    const startRes = await fetch(mf.start_url);
+                    const startText = await startRes.text();
+                    if (!startRes.ok || !startText || !(startRes.headers.get('content-type') || '').includes('text/html')) {
+                        throw new Error('start_url check failed: ' + startRes.status);
+                    }
+                    for (const icon of mf.icons) {
+                        const res = await fetch(icon.src);
+                        const ct = res.headers.get('content-type') || '';
+                        const buf = await res.arrayBuffer();
+                        if (!res.ok || buf.byteLength === 0 || !ct.includes(icon.type.split('/')[1])) {
+                            throw new Error('Manifest icon check failed for ' + icon.src + ': ' + res.status + ' ' + ct);
+                        }
+                    }
+                    const proseCache = await caches.open('plainchant-prose-v15');
+                    const cachedReqs = await proseCache.keys();
+                    const swSrc = await (await fetch('sw.js')).text();
+                    const expectedFiles = Array.from(swSrc.match(/const APP_FILES = \\[([\\s\\S]*?)\\];/)[1].matchAll(/'([^']+)'/g), (m) => m[1]);
+                    if (cachedReqs.length < expectedFiles.length) {
+                        throw new Error('Prose cache missing files: ' + cachedReqs.length + ' < ' + expectedFiles.length);
+                    }
+                    window.__proseSessionAlive = true;
+                })()`);
+                console.log('  ok   offline pwa: manifest, icons, v14 precache, and sibling-safe cache migration');
+
+                pwaMode = 'fail-update';
+                await evaluate(cdp, pwaSession, `(async () => {
+                    const reg = await navigator.serviceWorker.getRegistration();
+                    await reg.update();
+                    const sw = reg.installing || reg.waiting;
+                    if (sw) {
+                        await new Promise((resolve) => {
+                            if (sw.state === 'redundant' || sw.state === 'activated') return resolve();
+                            sw.addEventListener('statechange', () => {
+                                if (sw.state === 'redundant' || sw.state === 'activated') resolve();
+                            });
+                        });
+                    }
+                    const keys = await caches.keys();
+                    if (!keys.includes('plainchant-prose-v15') || keys.includes('plainchant-prose-v99-fail')) {
+                        throw new Error('Partial failed update corrupted active cache or left stray cache: ' + keys.join(','));
+                    }
+                })()`);
+                pwaServer.simulateOffline = true;
+                const afterFailPage = await page(cdp, pwaUrl + '?after-failed-update=1', appReady);
+                await cdp.send('Target.closeTarget', { targetId: afterFailPage.targetId });
+                pwaServer.simulateOffline = false;
+                console.log('  ok   offline pwa: partial failed update rolls back cleanly and preserves active v14 cache');
+
+                pwaMode = 'upgrade-v99';
+                await evaluate(cdp, pwaSession, `(async () => {
+                    const reg = await navigator.serviceWorker.getRegistration();
+                    await reg.update();
+                    const deadline = Date.now() + 6000;
+                    while (true) {
+                        const keys = await caches.keys();
+                        if (keys.includes('plainchant-prose-v99') && !keys.includes('plainchant-prose-v15') && offlineUpdateReady) break;
+                        if (Date.now() >= deadline) throw new Error('v99 upgrade did not complete: ' + keys.join(',') +
+                            ' updateReady=' + offlineUpdateReady);
+                        await new Promise((r) => setTimeout(r, 30));
+                    }
+                    const keys = await caches.keys();
+                    if (!keys.includes('plainchant-web-v1') || !window.__proseSessionAlive) {
+                        throw new Error('v99 upgrade disrupted open session or sibling cache');
+                    }
+                })()`);
+                pwaServer.simulateOffline = true;
+                const v99Offline = await page(cdp, pwaUrl + '?offline-v99=1', appReady);
+                if ((await evaluate(cdp, v99Offline.session, 'document.documentElement.dataset.swVersion')) !== 'v99') {
+                    throw new Error('Offline load after upgrade did not serve v99');
+                }
+                await cdp.send('Target.closeTarget', { targetId: v99Offline.targetId });
+                pwaServer.simulateOffline = false;
+                console.log('  ok   offline pwa: v14->v99 upgrade migrates caches without reloading an active session');
+
+                pwaMode = 'refresh-v99';
+                const refreshedOnline = await page(cdp, pwaUrl, appReady);
+                if ((await evaluate(cdp, refreshedOnline.session, 'document.documentElement.dataset.swVersion')) !== 'v99-refreshed') {
+                    throw new Error('Network-first load did not deliver updated app.html');
+                }
+                await cdp.send('Target.closeTarget', { targetId: refreshedOnline.targetId });
+                pwaServer.simulateOffline = true;
+                const refreshedOffline = await page(cdp, pwaUrl + '?offline-refreshed=1', appReady);
+                if ((await evaluate(cdp, refreshedOffline.session, 'document.documentElement.dataset.swVersion')) !== 'v99-refreshed') {
+                    throw new Error('Offline load did not serve network-refreshed app.html');
+                }
+                await cdp.send('Target.closeTarget', { targetId: refreshedOffline.targetId });
+                pwaServer.simulateOffline = false;
+                pwaMode = 'outage-503';
+                const outagePage = await page(cdp, pwaUrl + '?outage-503=1', appReady);
+                if ((await evaluate(cdp, outagePage.session, 'document.documentElement.dataset.swVersion')) !== 'v99-refreshed') {
+                    throw new Error('503 outage did not fall back to cached app.html');
+                }
+                await cdp.send('Target.closeTarget', { targetId: outagePage.targetId });
+                console.log('  ok   offline pwa: network-first revalidates cache and falls back cleanly on 503 outage');
+
+                pwaServer.simulateOffline = true;
+                const offlineHome = await page(cdp, pwaOrigin + '/index.html', 'Boolean(document.getElementById("title"))');
+                if ((await evaluate(cdp, offlineHome.session, 'document.getElementById("title").textContent')) !== 'Plainchant Prose') {
+                    throw new Error('Offline index.html did not render title');
+                }
+                await cdp.send('Target.closeTarget', { targetId: offlineHome.targetId });
+
+                const fullOffline = await page(cdp, pwaUrl + '?full-offline=1', appReady);
+                await cdp.send('Network.enable', {}, fullOffline.session);
+                await evaluate(cdp, fullOffline.session, `(async () => {
+                    if (!navigator.serviceWorker.controller) throw new Error('Full offline page has no SW controller');
+                    bookEditBtn.click();
+                    while (bookLibraryBusy) await new Promise((r) => setTimeout(r, 15));
+                    const end = bookChapterEditor.value.length;
+                    bookChapterEditor.setRangeText('\\nOffline persisted paragraph.\\n', end, end, 'end');
+                    bookChapterEditor.dispatchEvent(new InputEvent('input', { inputType: 'insertText', bubbles: true }));
+                    await new Promise((r) => setTimeout(r, 50));
+                    bookDoneBtn.click();
+                    while (bookLibraryBusy || bookLibraryStatus.textContent === 'Unsaved changes' || bookLibraryStatus.textContent === 'Saving locally…') {
+                        await new Promise((r) => setTimeout(r, 20));
+                    }
+                    if (!bookCountBook.textContent.includes('words') || !bookCountNarration.textContent.includes('wpm')) {
+                        throw new Error('Stats or narration missing offline');
+                    }
+                    bookPreviewBtn.click();
+                    await new Promise(requestAnimationFrame);
+                    if (bookReadingPreview.hidden || !bookPreviewContent.textContent.includes('Offline persisted paragraph.')) {
+                        throw new Error('Reading preview failed offline');
+                    }
+                    if (!bookBinderList.children.length) throw new Error('Binder failed offline');
+                    bookTargetsBtn.click();
+                    if (!bookTargetsModal.classList.contains('active')) throw new Error('Targets modal failed offline');
+                    closeModal(bookTargetsModal);
+                    bookVersionsBtn.click();
+                    bookVersionName.value = 'Offline checkpoint';
+                    bookVersionSaveBtn.click();
+                    while (bookLibraryBusy) await new Promise((r) => setTimeout(r, 15));
+                    if (bookVersionsList.children.length < 1) throw new Error('Version snapshot failed offline');
+                    closeModal(bookVersionsModal);
+                    const snap = await Store.loadBook(bookLibraryConnection, bookLibrarySelect.value);
+                    const files = Object.fromEntries(snap.files.filter((f) => f.kind === 'text').map((f) => [f.path, f.text]));
+                    const mdOut = MarkdownExport.build(files, { includeNotes: false, includeSynopses: false, includeBoneyards: false });
+                    if (!mdOut.ok || !mdOut.markdown.includes('Offline persisted paragraph.')) {
+                        throw new Error('Markdown export failed offline: ' + JSON.stringify(mdOut));
+                    }
+                    const epubOut = await EpubHandoff.build(files, { appName: 'Plainchant Prose' });
+                    if (!epubOut.ok || !(epubOut.bytes instanceof Uint8Array) || epubOut.bytes.length === 0) {
+                        throw new Error('EPUB handoff failed offline');
+                    }
+                })()`);
+                await cdp.send('Target.closeTarget', { targetId: fullOffline.targetId });
+                await cdp.send('Target.closeTarget', { targetId: pwaCreated.targetId });
+
+                const nonLocal = seenUrls.filter((u) => {
+                    if (/^(data|blob|about):/i.test(u)) return false;
+                    return new URL(u).origin !== pwaOrigin;
+                });
+                if (!seenUrls.length || nonLocal.length) {
+                    throw new Error('Unexpected external host requests during PWA test: ' + nonLocal.join(', '));
+                }
+                console.log('  ok   offline pwa: full Books workflow works offline with zero external host requests');
+            } finally {
+                offNet();
+            }
+        } finally {
+            await new Promise((resolve) => pwaServer.close(resolve));
+        }
+
+        const a11yPage = await page(cdp, appUrl, appReady);
+        await cdp.send('Target.activateTarget', { targetId: a11yPage.targetId });
+        try {
+            await evaluate(cdp, a11yPage.session, `(async () => {
+                await openBookLibrary('starter');
+                const skip = document.querySelector('#book-workspace > a.skip-link');
+                const surfaces = document.getElementById('bookChapterSurfaces');
+                if (!skip || skip.getAttribute('href') !== '#bookChapterSurfaces' || surfaces.tabIndex !== -1) {
+                    throw new Error('Books skip link or target is missing');
+                }
+                skip.focus();
+                if (document.activeElement !== skip) throw new Error('Skip link is not focusable');
+                surfaces.focus();
+                if (document.activeElement !== surfaces) throw new Error('Manuscript region did not accept focus');
+
+                const modalTriggers = [
+                    ['bookTargetsBtn', 'book-targets-modal'],
+                    ['bookVersionsBtn', 'book-versions-modal'],
+                    ['bookExportBtn', 'book-export-modal'],
+                    ['bookHandoffBtn', 'book-handoff-modal'],
+                    ['bookHelpBtn', 'help-modal']
+                ];
+                for (const [btnId, modalId] of modalTriggers) {
+                    const btn = document.getElementById(btnId);
+                    const modal = document.getElementById(modalId);
+                    btn.focus();
+                    btn.click();
+                    await new Promise(requestAnimationFrame);
+                    if (!modal.classList.contains('active') || !modal.contains(document.activeElement)) {
+                        throw new Error('Modal ' + modalId + ' did not trap initial focus');
+                    }
+                    const items = focusableIn(modal);
+                    if (items.length < 2) throw new Error('Modal ' + modalId + ' needs focusable controls');
+                    items[items.length - 1].focus();
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+                    if (document.activeElement !== items[0]) throw new Error('Tab wrap failed in ' + modalId);
+                    items[0].focus();
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+                    if (document.activeElement !== items[items.length - 1]) throw new Error('Shift+Tab wrap failed in ' + modalId);
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+                    if (modal.classList.contains('active') || document.activeElement !== btn) {
+                        throw new Error('Escape did not close ' + modalId + ' or restore focus to ' + btnId);
+                    }
+                }
+
+                const hiddenOpener = document.getElementById('bookTargetsBtn');
+                hiddenOpener.focus();
+                hiddenOpener.click();
+                hiddenOpener.hidden = true;
+                closeModal(document.getElementById('book-targets-modal'));
+                hiddenOpener.hidden = false;
+                if (document.activeElement === document.body || !document.getElementById('book-workspace').contains(document.activeElement)) {
+                    throw new Error('Closing modal with hidden opener dropped focus to body');
+                }
+
+                bookEditBtn.click();
+                while (bookLibraryBusy) await new Promise((r) => setTimeout(r, 15));
+                bookFocusBtn.click();
+                if (!bookWorkspace.classList.contains('book-focus')) throw new Error('Focus mode did not activate');
+                bookChapterEditor.focus();
+                bookChapterEditor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+                if (bookWorkspace.classList.contains('book-focus') || document.activeElement !== bookChapterEditor) {
+                    throw new Error('Escape from focus mode lost editor focus');
+                }
+                bookDoneBtn.click();
+                while (bookLibraryBusy) await new Promise((r) => setTimeout(r, 15));
+            })()`);
+            console.log('  ok   accessibility: skip link, modal Tab/Shift+Tab/Escape focus trap, hidden-opener fallback, and focus mode Escape');
+
+            await evaluate(cdp, a11yPage.session, `(async () => {
+                const nameOf = (el) => {
+                    const aria = (el.getAttribute('aria-label') || '').trim();
+                    if (aria) return aria;
+                    const labelled = el.getAttribute('aria-labelledby');
+                    if (labelled) {
+                        const text = labelled.split(/\\s+/).map((id) => document.getElementById(id)?.textContent || '').join(' ').trim();
+                        if (text) return text;
+                    }
+                    if (el.labels && el.labels.length) {
+                        const text = Array.from(el.labels, (l) => l.textContent.trim()).join(' ').trim();
+                        if (text) return text;
+                    }
+                    return (el.textContent || el.getAttribute('title') || el.getAttribute('placeholder') || '').trim();
+                };
+                const checkScope = (rootEl, label) => {
+                    const els = rootEl.querySelectorAll('button, a[href], input, select, textarea, progress');
+                    for (const el of els) {
+                        if (el.hidden || el.getAttribute('aria-hidden') === 'true' || el.getClientRects().length === 0) continue;
+                        if (!nameOf(el)) {
+                            throw new Error('Interactive element without accessible name in ' + label + ': ' + (el.id || el.tagName));
+                        }
+                    }
+                };
+                bookFindBtn.click();
+                bookCorkboardBtn.click();
+                checkScope(document.getElementById('book-workspace'), 'book-workspace');
+                if (nameOf(document.getElementById('bookFindCaseBtn')) !== 'Match case') {
+                    throw new Error('bookFindCaseBtn accessible name mismatch');
+                }
+                const openBtns = Array.from(document.querySelectorAll('.book-corkboard-open'));
+                if (!openBtns.length || openBtns.some((b) => !/^Open .+ Scene \\d+$/.test(b.getAttribute('aria-label') || ''))) {
+                    throw new Error('Corkboard Open buttons lack contextual aria-label');
+                }
+                bookCorkboardBtn.click();
+                bookFindBtn.click();
+
+                document.getElementById('bookVersionsBtn').click();
+                await new Promise((r) => setTimeout(r, 50));
+                const verModal = document.getElementById('book-versions-modal');
+                checkScope(verModal, 'book-versions-modal');
+                const verBtns = Array.from(verModal.querySelectorAll('.book-version-compare-btn'));
+                if (verBtns.some((b) => !/^Compare /.test(b.getAttribute('aria-label') || ''))) {
+                    throw new Error('Version row buttons lack contextual aria-label');
+                }
+                closeModal(verModal);
+
+                for (const id of ['book-targets-modal', 'book-export-modal', 'book-handoff-modal', 'help-modal']) {
+                    const modal = document.getElementById(id);
+                    openModal(modal);
+                    checkScope(modal, id);
+                    closeModal(modal);
+                }
+            })()`);
+
+            await cdp.send('Accessibility.enable', {}, a11yPage.session);
+            const axTree = await cdp.send('Accessibility.getFullAXTree', {}, a11yPage.session);
+            const hasMain = axTree.nodes.some((n) => n.role && n.role.value === 'main' && n.name && n.name.value === 'Plainchant Prose');
+            const hasAside = axTree.nodes.some((n) => n.role && n.role.value === 'complementary' && n.name && n.name.value === 'Book and source selection');
+            if (!hasMain || !hasAside) {
+                throw new Error('Chromium AX tree missing expected Books landmarks: main=' + hasMain + ' complementary=' + hasAside);
+            }
+            console.log('  ok   accessibility: all visible Books controls and Chromium AX landmarks are named');
+
+            await cdp.send('Emulation.setEmulatedMedia', {
+                features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+            }, a11yPage.session);
+            try {
+                await evaluate(cdp, a11yPage.session, `(() => {
+                    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                        throw new Error('prefers-reduced-motion media emulation failed');
+                    }
+                    const secs = (val) => parseFloat(String(val || '0').split(',')[0]) || 0;
+                    for (const el of [document.documentElement, document.body, document.getElementById('book-workspace'), document.getElementById('bookEditBtn')]) {
+                        const cs = getComputedStyle(el);
+                        if (secs(cs.transitionDuration) > 0.001 || secs(cs.animationDuration) > 0.001) {
+                            throw new Error('Non-reduced motion duration on ' + (el.id || el.tagName));
+                        }
+                    }
+                    if (getComputedStyle(document.documentElement).scrollBehavior !== 'auto') {
+                        throw new Error('scrollBehavior remained smooth under reduced motion');
+                    }
+                })()`);
+            } finally {
+                await cdp.send('Emulation.setEmulatedMedia', { features: [] }, a11yPage.session);
+            }
+            console.log('  ok   accessibility: prefers-reduced-motion disables animations, transitions, and smooth scrolling');
+
+            for (const vp of [{ width: 640, height: 450, label: '200%-zoom' }, { width: 390, height: 844, label: 'phone' }]) {
+                await cdp.send('Emulation.setDeviceMetricsOverride', {
+                    width: vp.width, height: vp.height, deviceScaleFactor: 1, mobile: false
+                }, a11yPage.session);
+                await evaluate(cdp, a11yPage.session, `(async () => {
+                    await new Promise(requestAnimationFrame);
+                    if (bookWorkspace.scrollWidth > bookWorkspace.clientWidth ||
+                        document.documentElement.scrollWidth > window.innerWidth) {
+                        throw new Error('Horizontal overflow at ' + ${JSON.stringify(vp.label)} + ': ' +
+                            bookWorkspace.scrollWidth + ' > ' + bookWorkspace.clientWidth);
+                    }
+                    if (bookLibrarySource.getBoundingClientRect().height < 120) {
+                        throw new Error('Manuscript surface collapsed at ' + ${JSON.stringify(vp.label)});
+                    }
+                    bookTargetsBtn.click();
+                    const dialog = document.querySelector('#book-targets-modal .modal-content').getBoundingClientRect();
+                    closeModal(document.getElementById('book-targets-modal'));
+                    if (dialog.right > window.innerWidth + 1 || dialog.left < -1) {
+                        throw new Error('Targets dialog overflowed viewport at ' + ${JSON.stringify(vp.label)});
+                    }
+                })()`);
+            }
+            await cdp.send('Emulation.clearDeviceMetricsOverride', {}, a11yPage.session);
+            console.log('  ok   accessibility: Books workspace and dialogs reflow cleanly at 200% zoom (640x450) and 390x844');
+
+            await evaluate(cdp, a11yPage.session, `(async () => {
+                const parseRgb = (color) => {
+                    const m = color.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+                    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+                };
+                const luminance = (color) => {
+                    const rgb = parseRgb(color).map((n) => n / 255).map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+                    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+                };
+                const contrast = (fg, bg) => {
+                    const l1 = luminance(fg), l2 = luminance(bg);
+                    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+                };
+                const root = document.documentElement;
+                const previousTheme = root.dataset.theme;
+                bookEditBtn.click();
+                while (bookLibraryBusy) await new Promise((r) => setTimeout(r, 15));
+                if (!bookHintsBtn.getAttribute('aria-pressed') || bookHintsBtn.getAttribute('aria-pressed') === 'false') {
+                    bookHintsBtn.click();
+                }
+                bookPreviewBtn.click();
+                await new Promise(requestAnimationFrame);
+                for (const theme of ['light', 'dark']) {
+                    root.dataset.theme = theme;
+                    const rs = getComputedStyle(root);
+                    const bgVoid = getComputedStyle(document.body).backgroundColor;
+                    const bgRaised = getComputedStyle(bookChapterEditor).backgroundColor;
+                    const checks = [
+                        ['body', getComputedStyle(document.body).color, bgVoid, 4.5],
+                        ['editor', getComputedStyle(bookChapterEditor).color, bgRaised, 4.5],
+                        ['primary-btn', getComputedStyle(bookDoneBtn).color, getComputedStyle(bookDoneBtn).backgroundColor, 4.5],
+                        ['secondary-btn', getComputedStyle(bookHelpBtn).color, getComputedStyle(bookHelpBtn).backgroundColor, 4.5],
+                        ['word-count', getComputedStyle(bookCountBook).color, bgVoid, 4.5],
+                        ['preview-link', getComputedStyle(bookPreviewContent.querySelector('a') || bookPreviewContent).color,
+                            getComputedStyle(bookReadingPreview).backgroundColor, 4.5]
+                    ];
+                    const hintEl = document.querySelector('#bookHintText .book-hint-private, #bookHintText .book-hint-emphasis, #bookHintText .book-hint-heading');
+                    if (hintEl) checks.push(['hint', getComputedStyle(hintEl).color, bgRaised, 4.5]);
+                    const focusProbe = document.createElement('span');
+                    focusProbe.style.color = rs.getPropertyValue('--focus').trim();
+                    document.body.append(focusProbe);
+                    const focusColor = getComputedStyle(focusProbe).color;
+                    focusProbe.remove();
+                    checks.push(['focus-void', focusColor, bgVoid, 3.0]);
+                    checks.push(['focus-raised', focusColor, bgRaised, 3.0]);
+                    for (const [name, fg, bg, min] of checks) {
+                        const r = contrast(fg, bg);
+                        if (r < min) throw new Error('Contrast below ' + min + ' for ' + name + ' in ' + theme + ': ' + r.toFixed(2));
+                    }
+                }
+                root.dataset.theme = previousTheme;
+                bookPreviewBtn.click();
+                bookDoneBtn.click();
+                while (bookLibraryBusy) await new Promise((r) => setTimeout(r, 15));
+            })()`);
+            console.log('  ok   accessibility: light and dark themes meet WCAG contrast across controls, hints, preview, and focus rings');
+        } finally {
+            await cdp.send('Target.closeTarget', { targetId: a11yPage.targetId });
+        }
+
+        const abusePage = await page(cdp, appUrl, appReady);
+        let hostileBookId = null;
+        try {
+            hostileBookId = await evaluate(cdp, abusePage.session, `(async () => {
+                await openBookLibrary('starter');
+                const index = 'Title: <script>window.__proseXss=1</script>\\nAuthor: A\\nLanguage: en\\n\\n01.md\\n02.md\\n';
+                const ch1 = '# <img src=x onerror="window.__proseXss=1">\\n\\n= <svg onload="window.__proseXss=1">\\n\\n<script>window.__proseXss=1</script> [click](javascript:alert(1))\\n';
+                const ch2 = '# Second chapter\\n\\nSafe body.\\n';
+                const bytes = await BookArchive.build([
+                    { path: 'book.txt', kind: 'text', text: index },
+                    { path: '01.md', kind: 'text', text: ch1 },
+                    { path: '02.md', kind: 'text', text: ch2 }
+                ]);
+                const transfer = new DataTransfer();
+                transfer.items.add(new File([bytes], 'hostile.zip', { type: 'application/zip' }));
+                const input = document.getElementById('bookImportInput');
+                input.files = transfer.files;
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+                while (bookLibraryBusy || !bookLibraryStatus.textContent.startsWith('Book imported')) {
+                    await new Promise((r) => setTimeout(r, 20));
+                }
+                const bookId = bookLibrarySelect.value;
+
+                bookPreviewBtn.click();
+                await new Promise(requestAnimationFrame);
+                bookCorkboardBtn.click();
+                bookFindBtn.click();
+                bookFindInput.value = 'window.__proseXss';
+                bookFindInput.dispatchEvent(new Event('input', { bubbles: true }));
+                await new Promise(requestAnimationFrame);
+
+                if (window.__proseXss !== undefined) throw new Error('Hostile Markdown executed script');
+                for (const id of ['bookPreviewContent', 'bookBinderList', 'bookCorkboardGroups', 'bookFindResults']) {
+                    const el = document.getElementById(id);
+                    if (el.querySelector('script, img, svg')) throw new Error('Unescaped hostile tag in ' + id);
+                    for (const node of el.querySelectorAll('*')) {
+                        for (const attr of node.attributes) {
+                            if (/^on/i.test(attr.name)) throw new Error('Event handler attribute leaked in ' + id);
+                        }
+                    }
+                }
+                bookFindBtn.click();
+                bookCorkboardBtn.click();
+                bookPreviewBtn.click();
+
+                const snap = await Store.loadBook(bookLibraryConnection, bookId);
+                if (snap.files.find((f) => f.path === '01.md').text !== ch1) {
+                    throw new Error('Hostile Markdown source bytes were altered');
+                }
+                return bookId;
+            })()`);
+            console.log('  ok   abuse matrix: hostile Markdown stays escaped across preview, binder, corkboard, and find DOM');
+
+            await evaluate(cdp, abusePage.session, `(async () => {
+                const bookId = ${JSON.stringify(hostileBookId)};
+                const key = BookRecovery.key(bookId);
+                localStorage.setItem(key, '{corrupt');
+                let latest = null;
+                const session = ProsePersistence.create({
+                    db: bookLibraryConnection,
+                    bookId: bookId,
+                    storage: localStorage,
+                    onState: (s) => { latest = s; }
+                });
+                const opened = await session.open();
+                if (!opened.recovery || opened.status !== 'recovery-invalid' || latest.status !== 'recovery-invalid') {
+                    throw new Error('Corrupt emergency record did not enter recovery-invalid: ' + JSON.stringify(opened));
+                }
+                localStorage.removeItem(key);
+                session.dispose();
+
+                const snap = await Store.loadBook(bookLibraryConnection, bookId);
+                const f1 = snap.files.find((f) => f.path === '01.md');
+                const f2 = snap.files.find((f) => f.path === '02.md');
+                const now = Date.now();
+                const intent = {
+                    id: 'abuse-intent-1',
+                    bookId: bookId,
+                    state: 'prepared',
+                    baseRevision: snap.book.revision,
+                    createdAt: now,
+                    changes: [
+                        { path: '01.md', before: f1, after: { ...f1, text: '# Modified 1\\n', revision: snap.book.revision + 1, updatedAt: now } },
+                        { path: '02.md', before: f2, after: { ...f2, text: '# Modified 2\\n', revision: snap.book.revision + 1, updatedAt: now } }
+                    ]
+                };
+                await Store.prepareIntent(bookLibraryConnection, intent);
+                await Store.applyIntent(bookLibraryConnection, intent.id, now + 1);
+            })()`);
+
+            const abuseRestart = await page(cdp, appUrl, appReady);
+            try {
+                await evaluate(cdp, abuseRestart.session, `(async () => {
+                    await openBookLibrary('starter');
+                    const bookId = ${JSON.stringify(hostileBookId)};
+                    const intents = await Store.loadBookIntents(bookLibraryConnection, bookId);
+                    if (intents.length !== 1 || intents[0].state !== 'applied') {
+                        throw new Error('Interrupted multi-file intent did not survive restart');
+                    }
+                    let latest = null;
+                    const session = ProsePersistence.create({
+                        db: bookLibraryConnection,
+                        bookId: bookId,
+                        storage: localStorage,
+                        onState: (s) => { latest = s; }
+                    });
+                    const opened = await session.open();
+                    if (opened.status !== 'pending-intent' || latest.status !== 'pending-intent') {
+                        throw new Error('Pending intent did not pause persistence on restart: ' + JSON.stringify(opened));
+                    }
+                    session.dispose();
+                    await Store.resolveIntent(bookLibraryConnection, 'abuse-intent-1', 'rollback', Date.now());
+                    const restored = await Store.loadBook(bookLibraryConnection, bookId);
+                    if (!restored.files.find((f) => f.path === '01.md').text.includes('window.__proseXss') ||
+                        !restored.files.find((f) => f.path === '02.md').text.includes('Safe body.')) {
+                        throw new Error('Multi-file intent rollback did not restore exact bytes');
+                    }
+                })()`);
+            } finally {
+                await cdp.send('Target.closeTarget', { targetId: abuseRestart.targetId });
+            }
+            console.log('  ok   abuse matrix: corrupt emergency record and interrupted multi-file intent recover without data loss');
+        } finally {
+            await cdp.send('Target.closeTarget', { targetId: abusePage.targetId });
+        }
+
+        const abuseQuotaServer = await startServer();
+        try {
+            const abuseQuotaOrigin = 'http://127.0.0.1:' + abuseQuotaServer.address().port;
+            const abuseQuotaPage = await page(cdp, abuseQuotaOrigin + '/__store_test.html');
+            try {
+                await cdp.send('Storage.overrideQuotaForOrigin', { origin: abuseQuotaOrigin, quotaSize: 65536 },
+                    abuseQuotaPage.session);
+                await evaluate(cdp, abuseQuotaPage.session, `(async () => {
+                    const opened = await Store.openBooks(indexedDB, { name: 'abuse-quota' });
+                    const now = Date.now();
+                    await Store.createBook(opened.db, {
+                        book: { id: 'quota-book', title: 'Quota', revision: 0, createdAt: now, updatedAt: now, deletedAt: null },
+                        files: [
+                            { bookId: 'quota-book', path: 'book.txt', kind: 'text', role: 'index', revision: 0,
+                              text: 'Title: Quota\\nAuthor: A\\nLanguage: en\\n\\n01.md\\n', bytes: null, exact: null, updatedAt: now },
+                            { bookId: 'quota-book', path: '01.md', kind: 'text', role: 'chapter', revision: 0,
+                              text: '# Ch\\n', bytes: null, exact: null, updatedAt: now }
+                        ]
+                    });
+                    opened.db.close();
+                })()`);
+                await evaluate(cdp, abuseQuotaPage.session, `(async () => {
+                    const opened = await Store.openBooks(indexedDB, { name: 'abuse-quota' });
+                    let latest = null;
+                    const session = ProsePersistence.create({
+                        db: opened.db, bookId: 'quota-book', storage: localStorage, onState: (s) => { latest = s; }
+                    });
+                    await session.open();
+                    session.putText('01.md', 'chapter', '# Ch\\n\\n' + 'q'.repeat(5 * 1024 * 1024 - 16));
+                    let failed = null;
+                    try { await session.save(); } catch (err) { failed = err; }
+                    if (!failed || failed.code !== 'storage-quota') {
+                        throw new Error('ProsePersistence did not classify quota exhaustion: '
+                            + (failed ? failed.code : 'clean'));
+                    }
+                    if (!latest || (latest.status !== 'save-failed' && latest.status !== 'recovery-blocked')
+                        || latest.warning !== 'storage-quota') {
+                        throw new Error('ProsePersistence did not publish storage-quota state: '
+                            + JSON.stringify(latest));
+                    }
+                    if (!session.state().dirtyPaths.includes('01.md')) {
+                        throw new Error('Quota failure cleared unsaved dirty state');
+                    }
+                    session.dispose();
+                    opened.db.close();
+                })()`);
+                console.log('  ok   abuse matrix: ProsePersistence classifies Chromium quota exhaustion and preserves dirty edits');
+            } finally {
+                await cdp.send('Target.closeTarget', { targetId: abuseQuotaPage.targetId });
+            }
+        } finally {
+            await new Promise((resolve) => abuseQuotaServer.close(resolve));
+        }
+
+        const total = checks.length + persistence.length + sync.length + transfer.length + 43;
         console.log('\n' + total + '/' + total + ' passed');
     } finally {
         clearTimeout(timer);

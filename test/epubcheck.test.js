@@ -62,6 +62,35 @@ const epubcheckOracle = findEpubcheck();
 if (!epubcheckOracle.jar) {
     console.log('  skip epubcheck: not run (' + epubcheckOracle.reason + ')');
 } else {
+    const versionOut = ecChild.execFileSync('java', ['-jar', epubcheckOracle.jar, '--version'], { encoding: 'utf8' }).trim();
+    console.log('  info epubcheck: ' + versionOut.split(/\r?\n/)[0]);
+    const handoffFixtures = require('./handoff-fixtures.js');
+
+    test('epubcheck: Prose novel and non-fiction handoff fixtures pass EPUBCheck', async () => {
+        const novel = await EpubHandoff.build(handoffFixtures.novelFixture());
+        assert.equal(novel.ok, true);
+        expectClean(epubcheckBytes(epubcheckOracle.jar, novel.bytes), 'Prose novel handoff');
+
+        const nf = await EpubHandoff.build(handoffFixtures.nonfictionFixture());
+        assert.equal(nf.ok, true);
+        expectClean(epubcheckBytes(epubcheckOracle.jar, nf.bytes), 'Prose non-fiction handoff');
+    });
+
+    test('epubcheck: planted malformed handoff controls are rejected by EPUBCheck', async () => {
+        const built = EpubHandoff.buildFiles(handoffFixtures.novelFixture());
+        const brokenXhtml = Object.assign({}, built.files, {
+            'OEBPS/text/chapter-01.xhtml': built.files['OEBPS/text/chapter-01.xhtml'].replace('</h1>', '</h1')
+        });
+        const xhtmlReport = epubcheck(epubcheckOracle.jar, brokenXhtml);
+        assert.ok(xhtmlReport.messages.some((m) => m.severity === 'ERROR' || m.severity === 'FATAL'),
+            'EPUBCheck must reject malformed chapter XHTML');
+
+        const brokenPkg = Object.assign({}, built.files);
+        delete brokenPkg.mimetype;
+        const pkgReport = epubcheck(epubcheckOracle.jar, brokenPkg);
+        assert.ok(pkgReport.messages.some((m) => m.severity === 'ERROR' || m.severity === 'FATAL'),
+            'EPUBCheck must reject missing mimetype');
+    });
     test('epubcheck: the retained minimal package passes the configured oracle', () => {
         expectClean(epubcheck(epubcheckOracle.jar, BookTemplate.create({ title: 'Ink & Ash', creator: 'A. Writer', language: 'fr-CA' }).files), 'minimal package');
     });

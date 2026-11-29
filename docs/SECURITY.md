@@ -1,24 +1,25 @@
 # Security
 
-Plainchant Prose protects unpublished manuscripts and local filesystem access. The repository contains a trimmed
-Scribe-derived application foundation, but this document states Prose's required boundaries rather than claiming that
-the foundation shell has an accepted security posture.
+Plainchant Prose protects unpublished manuscripts and local filesystem access. This document defines Prose's security
+boundaries, supported `0.1.0` targets (`D-013`), private vulnerability reporting process (`D-015`), and verification
+evidence.
 
 ## Supported versions
 
-No application version exists. Security support begins when `0.1.0` is released and the supported branch or versions
-are named here.
+| Version | Supported | Scope (`D-013`) |
+| --- | --- | --- |
+| `0.1.x` (`0.1.0`) | Yes | Linux `x86_64` Tauri desktop (`.deb`) and Chromium browser or installable PWA |
+| `< 0.1.0` | No | Pre-release foundation and development snapshots |
 
 ## Report a vulnerability
 
-Use the repository's private vulnerability-reporting form in GitHub's Security area (D-015). The maintainer controls
-and enables that repository setting. Until the GitHub repository and form exist, contact the maintainer through an
-established private channel. Do not open a public issue containing manuscript data, personal paths, exploit details,
-secrets, or private fixtures. Include the affected commit or version, impact, minimal sanitized reproduction, and
-workaround.
+Use the repository's private vulnerability-reporting form in GitHub's Security area (`D-015`, enabled by the maintainer
+on `https://github.com/aedmark/plainchant-prose`). Do not open a public issue containing manuscript data, personal
+paths, exploit details, secrets, or private fixtures. Include the affected commit or version, impact, minimal sanitized
+reproduction, and workaround.
 
-No acknowledgement window is promised until the maintainer publishes one during `P5-07`. Disclosure is coordinated
-through the private report; public details wait for maintainer approval and an available fix or mitigation.
+The maintainer acknowledges private reports **within 7 days**. Disclosure is coordinated through the private report;
+public details wait for maintainer approval and an available fix or mitigation.
 
 ## Assets and boundaries
 
@@ -90,8 +91,18 @@ before replacement, path-free persisted link metadata, one-live-folder ownership
 transfer with hostile path and collision refusal. P1-07 accepts D-008 and implements process-only dialog authority,
 Linux `openat2` confinement, managed-set and size limits, symlink and normalized-alias refusal, exact native
 preflights, atomic replacement, opaque watch events, and recoverable create, replace, delete, and move operations
-(D-023). Structure tests reject the removed broad renderer-path commands and loopback asset server. The remaining
-manual boundary evidence is a packaged dialog and watcher flow, disk-full injection, and targeted release review.
+(D-023). Structure tests reject the removed broad renderer-path commands and loopback asset server. `P5-02` adds
+compiled `RuntimeAuthority` allow-list checks (`core:event:allow-listen` and `core:event:allow-unlisten` only on the
+local `main` window), exact 15-command registration checks, clean `dist/` staging, `save_book_file` archive validation
+and path-free returns, and Linux `.deb` + `desktop-file-validate` checks (`D-053`). `P5-04` (`D-055`) adds `O_NONBLOCK`
+and pre-allocation bounds in `read_confined`, research depth caps (`32`), `folder-missing` classification, `ENOSPC`
+temp/recovery cleanup, and the cross-layer abuse matrix across Rust (`27/27`), Node (`315/315`), and Chromium (`70/70`).
+`P5-05` verifies both canonical release fixtures across `EPUBCheck v5.4.0`, `DAISY Ace 1.4.6`, Scribe `d867df4c`,
+`LibreOffice 26.8.3.1`, `Calibre 9.19` CLI, live Chromium `158.0.8127.88`, and `Plainchant Prose_0.1.0_amd64.deb`
+(`D-056`). `P5-08` retires the inherited HTML/CSS/JS Studio workspace, Stage, Inspector, and Prism while preserving an
+explicit v2 ZIP recovery export path (`src/app/legacy-recovery-ui.js`, `D-057`). The remaining manual boundary evidence
+(accepted for `0.1.0` in `D-058`) is a packaged dialog and watcher click-through, real filesystem-mount exhaustion, and
+manual assistive-technology / GUI reading-system inspection.
 
 Planned Prose security evidence includes:
 

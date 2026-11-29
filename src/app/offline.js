@@ -1,11 +1,27 @@
+let offlineRegistration = null;
+let offlineUpdateReady = false;
+
 function registerOffline() {
     if (!/^https?:$/i.test(window.location.protocol)) return;
-    const link = document.createElement('link');
-    link.rel = 'manifest';
-    link.href = 'manifest.webmanifest';
-    document.head.appendChild(link);
+    if (!document.querySelector('link[rel="manifest"]')) {
+        const link = document.createElement('link');
+        link.rel = 'manifest';
+        link.href = 'manifest.webmanifest';
+        document.head.appendChild(link);
+    }
     if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('sw.js').catch(() => {});
+        let hadController = Boolean(navigator.serviceWorker.controller);
+        // Never force-reload on controllerchange: an active editing session must keep unsaved work in memory.
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (hadController) offlineUpdateReady = true;
+            hadController = true;
+        });
+        navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((registration) => {
+            offlineRegistration = registration;
+        }).catch(() => {});
+        window.addEventListener('online', () => {
+            if (offlineRegistration) offlineRegistration.update().catch(() => {});
+        });
     }
 }
 

@@ -33,6 +33,8 @@ function setBookFocus(enabled) {
     bookFocusBtn.title = enabled ? 'Exit focus mode (Esc)' : '';
     bookFocusBtn.disabled = !enabled && bookChapterEditor.readOnly;
     updateBookPreview();
+    if (typeof updateBookCorkboard === 'function') updateBookCorkboard();
+    if (typeof updateBookFind === 'function') updateBookFind();
 }
 
 function updateBookEditorControls() {
@@ -87,6 +89,8 @@ async function startBookEditing(db) {
             if (bookEditing?.session !== session) return;
             updateBookEditorControls();
             if (!bookLibraryBusy) setBookLibraryStatus(bookEditStatus(state));
+            if (state.status === 'saved' && typeof recordBookDailyProgress === 'function') recordBookDailyProgress();
+            if (state.status === 'saved' && typeof maybeTakeAutoBookVersion === 'function') maybeTakeAutoBookVersion(db, bookId);
         } });
         const state = await session.open();
         if (!canEditBookState(state)) throw new Error(bookEditStatus(state));
@@ -109,6 +113,10 @@ async function startBookEditing(db) {
 async function saveBookChapter() {
     const state = await bookEditing.session.save();
     if (state.dirtyPaths.length) throw new Error(bookEditStatus(state));
+    if (typeof recordBookDailyProgress === 'function') await recordBookDailyProgress();
+    if (typeof maybeTakeAutoBookVersion === 'function' && bookLibraryConnection && bookLibrarySelect.value) {
+        await maybeTakeAutoBookVersion(bookLibraryConnection, bookLibrarySelect.value);
+    }
     return bookEditStatus(state);
 }
 
@@ -139,6 +147,7 @@ function writeBookChapter(file, next, selection) {
     scheduleBookHints();
     scheduleBookPreview();
     scheduleBookBinder();
+    if (typeof scheduleBookWordCounts === 'function') scheduleBookWordCounts();
     if (bookChapterEditor.selectionStart !== selection.start || bookChapterEditor.selectionEnd !== selection.end) {
         bookChapterEditor.setSelectionRange(selection.start, selection.end);
     }
@@ -265,6 +274,12 @@ bookWorkspace.addEventListener('keydown', (event) => {
     const key = event.key.toLowerCase();
     if (key === '/') return; // Help belongs to both workspaces.
     event.stopPropagation();
+    if ((key === 'f' || key === 'h') && !bookWorkspace.classList.contains('book-focus') &&
+        typeof setBookFindOpen === 'function') {
+        event.preventDefault();
+        setBookFindOpen(true, key === 'h');
+        return;
+    }
     if (key !== 's' && key !== 'z' && key !== 'y' && key !== 'b' && key !== 'i') return;
     if (!bookEditing) return;
     if (key === 's' && !event.shiftKey) {

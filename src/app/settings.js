@@ -2,31 +2,20 @@ const SETTINGS_KEY = 'plainchant_prose_settings';
 const SETTING_DEFAULTS = {
     theme: 'system',
     size: 'normal',
-    colours: true,
-    indent: true,
-    panes: 'both',
-    inspector: true,
-    inspectorDock: 'bottom',
-    inspectorWidth: 320,
-    problemsFilter: 'all'
+    narrationWpm: Narration.DEFAULT_WPM
 };
 const SETTING_CHOICES = {
-    panes: ['both', 'write', 'preview'],
     theme: ['system', 'light', 'dark'],
-    size: ['small', 'normal', 'large', 'larger'],
-    inspectorDock: ['bottom', 'top', 'left', 'right', 'float'],
-    problemsFilter: ['all', 'links', 'accessibility', 'markup']
+    size: ['small', 'normal', 'large', 'larger']
 };
 const TEXT_SCALE = { small: 0.875, normal: 1, large: 1.15, larger: 1.3 };
 const settingsModal = document.getElementById('settings-modal');
-const settingBoxes = {
-    colours: document.getElementById('setColours'),
-    indent: document.getElementById('setIndent')
-};
+const setNarrationWpmInput = document.getElementById('setNarrationWpm');
 const systemLight = window.matchMedia('(prefers-color-scheme: light)');
 
 function validSetting(name, value) {
     if (!(name in SETTING_DEFAULTS)) return false;
+    if (name === 'narrationWpm') return Narration.normalizeWpm(value).ok;
     if (SETTING_CHOICES[name]) return SETTING_CHOICES[name].indexOf(value) !== -1;
     return typeof value === typeof SETTING_DEFAULTS[name];
 }
@@ -66,21 +55,20 @@ function setSetting(name, value) {
     } catch (e) {
     }
     showSettings();
-    if (name === 'colours') setShadeOn(settings.colours);
     if (name === 'theme' || name === 'size') applyLook();
-    if (name === 'size') {
-        placeShade();
-        checkShade();
+    if (name === 'narrationWpm') {
+        if (typeof refreshBookWordCounts === 'function') refreshBookWordCounts();
+        if (typeof renderBookTargetsModal === 'function' && bookTargetsModal.classList.contains('active')) {
+            renderBookTargetsModal(true);
+        }
     }
 }
 
 function showSettings() {
-    Object.keys(settingBoxes).forEach((k) => {
-        if (settingBoxes[k]) settingBoxes[k].checked = settings[k];
-    });
     settingsModal.querySelectorAll('input[type="radio"]').forEach((r) => {
         r.checked = settings[r.name] === r.value;
     });
+    if (setNarrationWpmInput) setNarrationWpmInput.value = String(settings.narrationWpm);
 }
 
 function openSettings() {
@@ -90,11 +78,16 @@ function openSettings() {
 
 applyLook();
 
-document.getElementById('settingsBtn').addEventListener('click', openSettings);
-Object.keys(settingBoxes).forEach((k) => {
-    if (settingBoxes[k]) settingBoxes[k].addEventListener('change', () => setSetting(k, settingBoxes[k].checked));
-});
+document.getElementById('bookSettingsBtn').addEventListener('click', openSettings);
 settingsModal.querySelectorAll('input[type="radio"]').forEach((r) => {
     r.addEventListener('change', () => { if (r.checked) setSetting(r.name, r.value); });
 });
+if (setNarrationWpmInput) {
+    setNarrationWpmInput.addEventListener('change', () => {
+        const trimmed = setNarrationWpmInput.value.trim();
+        const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
+        if (Narration.normalizeWpm(parsed).ok) setSetting('narrationWpm', parsed);
+        else setNarrationWpmInput.value = String(settings.narrationWpm);
+    });
+}
 systemLight.addEventListener('change', () => { if (settings.theme === 'system') applyLook(); });

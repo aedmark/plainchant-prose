@@ -16,9 +16,10 @@ and explicit-transfer suites, and the `P1-07` native selected-root suite.
 | Browser foundation and persistence, current | `npm run test:browser` | Under the exact CSP, Books opens one Markdown starter, saves before legacy navigation, and preserves editing and autosave in focus mode. Colour hints align in a short desktop chapter and a scrolling narrow chapter, restore visible text on induced drift, and support retry. The suite also covers ZIP import, single-writer ownership, undo and redo, recovery, folder preflights, pending intents, deletion, and quota | Packaged Tauri lock availability or text layout, IME and assistive technology, real native files, service-worker upgrades, and a full manual layout matrix | Installed Chrome or Chromium |
 | Browser workflows, planned | Expanded `npm run test:browser` | Editor, undo, IndexedDB, recovery, accessibility mechanics, service worker, and main workflows in one headless engine | Other browsers, real assistive technology, or a human-visible layout | Phase 1 implementation |
 | Desktop shell, current | `npm run tauri:test` | The native Rust shell suite runs through the maintained package command | Native dialogs, real watcher delivery through a packaged webview, and a human-visible window | Rust and Cargo on Linux |
+| Performance, current | `npm run test:perf` | Deterministic 60k, 120k, and 200k fixtures stay within recorded 120,000-word median and slowest budgets over 7 warm runs | Unmeasured hardware, thermal throttling, or 200,000-word Chromium UI budgets | Node and installed Chrome or Chromium |
 | EPUB oracle, current when configured | Part of `npm test` | Retained handoff fixtures satisfy the observed EPUBCheck version | Future Prose output, Scribe interpretation, or reading-system rendering | Java and EPUBCheck |
 | Accessibility oracle, current when configured | Part of `npm test` | Ace can produce a report for the retained EPUB export | Future Prose accessibility or reading-system behaviour | Ace and Chrome or Chromium |
-| Scribe compatibility, planned | Dedicated fixture runner from `P3-05` | The recorded Scribe commit imports and re-exports expected structure | Future Scribe versions or visual quality | Sibling repository at recorded commit |
+| Scribe compatibility, current when sibling repo present | `npm run test:scribe` (`test/scribe-compat.js`) | Scribe `d867df4c` imports, renumbers endnotes, and re-exports novel and non-fiction handoff fixtures cleanly | Future Scribe versions or visual quality | Sibling `plainchant-scribe` repository at recorded commit |
 | DOCX oracle, current when configured | Part of `npm test` | LibreOffice conversion output imports with the expected retained structure | Microsoft Word compatibility | LibreOffice |
 | Manual release matrix, planned | Procedure in this document | Named workflows worked on named real environments | Untested platforms or repeatability | Maintainer access |
 
@@ -95,7 +96,24 @@ structure rejection of the removed broad commands plus native path, symlink, ali
 permission-loss, UTF-8, file-count, byte-limit, fingerprint, create, replace, delete, move, rollback, interruption, and
 watch-coalescing cases. P2-03 adds pure `BookChange` binder derivation, part/chapter index-splice moves, within- and
 cross-chapter scene moves with CRLF/BOM preservation, straddling-mark and stale-before refusals, exact inversion, and
-pure-module boundary checks. Later Phase 1 suites must add coverage for:
+pure-module boundary checks. P3-01 adds `ProseXhtml` chapter-to-XHTML conversion, `XmlAst.parse` and `Xhtml.check`
+validation, private-mark omission, hostile raw-HTML escaping, and pure-module boundary checks. P3-02 through P3-04
+add Scribe-compatible endnotes, `EpubHandoff` EPUB 3.3 packaging, novel and non-fiction handoff fixtures,
+export-gate refusal, EPUBCheck 5.4.0 validation, and planted malformed controls. P4-01 adds `Stats` word-boundary,
+printable-only chapter/scene/selection/book word counts, and pure-module boundary checks. P4-02 adds target
+normalization, corrupt-record resilience, 730-day trimming, target updates, daily net-word accumulation, streak
+calculation, and summary checks. P4-03 adds `BookVersions` snapshot creation, 10-minute interval checks, tiered
+retention keeping named snapshots, scene-aware comparison (`unchanged`, `moved`, `modified`, `added`, `removed`),
+multi-file restore intent planning, and pure-module boundary checks. P4-04 adds `Narration` WPM validation (`150`
+default, `80`–`400` bounds), duration formatting, printable-only book/chapter/scene estimation, and pure-module
+boundary checks. P4-05 adds `MarkdownExport` private-mark stripping, explicit opt-in flags, multi-chapter footnote
+renumbering, YAML front-matter quoting, blocking-diagnostic refusal, and pure-module boundary checks. P4-06 adds
+`DocxExport` minimal OOXML packaging, XML well-formedness across every part, hostile-input `Docx.read` self-parse,
+hostile-character escaping, private-mark isolation, pure-module boundary checks, and LibreOffice headless conversion
+(`soffice` when available). `P5-01` adds manifest identity/scope and PNG IHDR dimension checks, zero-external-host
+static checks across `app.html`, `index.html`, `src/styles.css`, `src/home.css`, `manifest.webmanifest`, and `sw.js`,
+and service-worker VM tests for brand-new failed-install cleanup, existing-cache preservation, `503` cache fallback,
+`APP_FILES` URL confinement, and opaque/foreign response refusal. Later Phase 1 suites must add coverage for:
 
 - multi-file transaction planning, interruption, rollback, and stale-before-image refusal;
 - packaged-window native dialog and watcher delivery, disk-full recovery, and real user-visible conflict cases;
@@ -134,7 +152,39 @@ to phone width while colour hints and preview are active. A fresh page opens the
 the service worker cache while the test server drops connections. The Books binder check (`P2-03`) verifies parts,
 chapters, and scenes in Chromium, reorders chapters in `book.txt`, moves scenes across chapters through finalized
 multi-file intents, undoes both moves byte-for-byte identically, announces moves in the live region, and updates on
-live chapter edits.
+live chapter edits. The Books corkboard check (`P2-04`) verifies synopsis and `No synopsis` cards, private-mark
+omission, drag-and-drop and keyboard scene reordering across chapters, shared live-region announcements, and
+byte-for-byte undo. The Books find-and-replace check (`P2-05`) verifies ordered-chapter search, replacement preview,
+derived Reading preview highlights, finalized multi-file replacement in IndexedDB, and byte-for-byte undo. The Books
+handoff check (`P3-06`) verifies EPUB 3.3 export without modifying source, IndexedDB `handoffs` persistence, stale
+detection after editing, and blocking-diagnostic refusal. The Books word-count check (`P4-01`) verifies book,
+chapter, active-scene, and printable selection counts live in Chromium. The Books targets check (`P4-02`) verifies
+book and chapter target persistence in IndexedDB `targets`, daily history and streak updates after chapter edits, the
+portability notice, and non-blocking manuscript opening and editing when target loading fails. The Books versions
+check (`P4-03`) verifies manual snapshots, multi-file scene-aware comparison, restore preview of all affected files,
+pre-restore safety snapshot creation, reload persistence, and restore refusal when a linked folder has newer disk
+changes. The Books narration check (`P4-04`) verifies the `150` WPM default, custom reading-rate persistence across
+reload, live book/modal updates, and byte-for-byte source preservation. The Books combined Markdown export check
+(`P4-05`) verifies unchecked-by-default toggles, default exclusion and opt-in inclusion of notes and synopses, and
+byte-for-byte source preservation. The Books `.docx` export check (`P4-06`) verifies `.docx` download generation,
+in-browser `Docx.read` self-parse of headings, emphasis, quotes, and scene breaks, private-mark omission, and
+byte-for-byte source preservation. The offline PWA check (`P5-01`) runs in Chromium with `--disable-extensions` and
+a CDP `Network` listener, verifying `Page.getAppManifest`, icon HTTP/MIME responses, sibling-safe cache migration,
+partial failed-update rollback, live `v14`-to-`v99` upgrade without reloading an active session, network-first
+revalidation, `503` cache fallback, offline `index.html`, offline Books editing/preview/binder/targets/versions/export,
+and zero external host requests. The automated Books accessibility check (`P5-03`) verifies skip-link targeting,
+modal `Tab`/`Shift+Tab`/`Escape` focus trapping and restoration, hidden-opener fallback focus, focus-mode `Escape`,
+accessible names on every visible Books control and dialog, CDP `Accessibility.getFullAXTree` landmarks (`main` and
+`complementary`), `prefers-reduced-motion: reduce`, reflow at `640x450` (200% zoom) and `390x844`, and WCAG AA
+contrast ratios (`>= 4.5:1` text, `>= 3.0:1` `--focus` outline) in `light` and `dark` themes.
+
+**Manual accessibility checks (recorded separately from automated claims):**
+
+- Real Linux screen-reader navigation (Orca / AT-SPI2) in Chromium and packaged Tauri WebKitGTK: **not run** (requires
+  interactive desktop session).
+- Full physical keyboard-only writing, binder/corkboard reordering, and modal workflow walkthrough: **not run**.
+- Human visual inspection at 200% browser/OS zoom and OS high-contrast / forced-colors themes: **not run**.
+- IME composition alongside assistive technology: **not run**.
 
 Later tests expand the command to cover binder and corkboard keyboard movement, find and replace, zoom,
 focus order, accessible names, and service-worker update across releases.
@@ -151,9 +201,22 @@ npm run tauri:test
 The current Rust suite uses fresh temporary selected roots. It covers traversal, absolute and malformed paths,
 symlinks, Unicode and case aliases, duplicate ownership and release, permission loss, invalid UTF-8, file-count and
 byte limits, stale fingerprints, confined create and replacement, recoverable deletion and move, reverse rollback,
-interruption warning, and deterministic 250-millisecond watch coalescing. Structure tests reject the old renderer-path
-commands and loopback server and require every narrow command registration. A real dialog, real watcher event through
-the webview and disk-full injection remain manual.
+interruption warning, and deterministic 250-millisecond watch coalescing. `P5-02` adds compiled Tauri
+`RuntimeAuthority` allow-list checks (`core:event:allow-listen` and `core:event:allow-unlisten` only on the local
+`main` window), strict CSP and `withGlobalTauri: false` checks, embedded `dist/` asset checks, and `write_book_entry`
+/ `save_book_file` / `save_working_copy_zip` payload validation plus ungranted-authority refusal across every command.
+Structure tests reject the old renderer-path commands and loopback server, enforce the exact 15-command handler
+allow-list, forbid `__TAURI__` across all frontend scripts, and verify Linux `.deb`/`.rpm`/`.appimage` bundle metadata.
+`cargo tauri build --bundles deb -- --offline` plus `desktop-file-validate` verify the `.deb` package on Linux; `.rpm`
+and `.AppImage` remain unbuilt when `rpmbuild` and `appimagetool` are absent. `P5-04` adds a consolidated abuse matrix
+across Rust (`27/27`, covering missing folders, `chmod` permission revocation, `#[cfg(test)]` `ENOSPC` disk-full injection
+with temp/recovery cleanup and multi-file rollback, oversized `.md` and sparse 1 GiB files, FIFOs, nested symlinks,
+NFD/NFC collisions, and 35-level research trees), Node (`test/abuse-matrix.test.js`, `315/315`, covering hostile Markdown
+escaping across parser/XHTML/Docx/search/corkboard/handoff, oversized limits, and malicious ZIP layouts), and Chromium
+(`70/70`, covering hostile Markdown DOM escaping, corrupt emergency JSON + interrupted `bookIntents` rollback, and
+`Storage.overrideQuotaForOrigin` quota exhaustion in `ProsePersistence`). Deterministic `ENOSPC` fault injection is
+verified; real filesystem-mount exhaustion, clicked native dialogs, and real watcher events through the packaged webview
+remain environment-dependent or manual.
 
 Chromium loads a same-origin Tauri bridge fixture under the app CSP to test Books folder controls. It checks that
 startup avoids native access, cancelled and rejected choices leave metadata alone, pending recovery stays visible,
@@ -191,6 +254,18 @@ The handoff suite builds small novel and non-fiction books plus deliberately bro
 
 EPUBCheck validity, Scribe compatibility, and reading-system appearance remain three separate claims.
 
+### Release fixture verification
+
+`npm run test:release` (`test/release-verify.js`) runs both canonical release fixtures (*The Salt Road* and *Tidal
+Signals*) through pure exports, `EPUBCheck v5.4.0` (OpenJDK `27.0.1.1`), `DAISY Ace 1.4.6`, read-only `Plainchant
+Scribe d867df4c` (`test/scribe-compat.js`), `LibreOffice 26.8.3.1`, `Calibre 9.19` (`ebook-meta` / `ebook-convert`), live
+`Google Chrome 158.0.8127.88` (`app.html` import, Reading Preview, in-browser exports, and exact IndexedDB preservation),
+and the Linux `x86_64` `.deb` package (`Plainchant Prose_0.1.0_amd64.deb` ELF binary, `512x512` icon,
+`desktop-file-validate`, and `dist/sw.js` parity). Unsupported or untested targets (`D-013`): Windows, macOS, Firefox,
+Safari, mobile browsers, `.rpm` (`rpmbuild` absent), `.AppImage` (`appimagetool` absent), interactive WebKitGTK
+chooser/watcher click-through, interactive Calibre `ebook-viewer` GUI visual inspection, Foliate, Apple Books, Kindle,
+Kobo, Thorium, and Readium.
+
 ## Change-to-check matrix
 
 | Changed area | Minimum checks | Additional evidence |
@@ -218,10 +293,10 @@ EPUBCheck validity, Scribe compatibility, and reading-system appearance remain t
 
 ## Performance method
 
-`P2-06` creates deterministic books at 60,000, 120,000, and 200,000 printable words, including long chapters, many
-short chapters, notes, boneyards, Unicode, and scene cards. Measure parse, first preview, one-keystroke redraw, binder
-build, whole-book search, save, and scene movement. Record median and slowest of at least seven warm runs on the
-reference environment before choosing budgets. A budget then becomes a test threshold with documented expected noise.
+`P2-06` creates deterministic books at 60,000, 120,000, and 200,000 printable words (`test/perf-fixtures.js`), including
+long chapters, many short chapters, notes, boneyards, Unicode, and scene cards. `npm run test:perf` (`test/perf.js`)
+measures parse, first preview, one-keystroke redraw, binder build, whole-book search, durable save, and scene movement
+across 7 warm runs on the reference environment and enforces the `D-043` 120,000-word budgets.
 
 ## Known pitfalls
 

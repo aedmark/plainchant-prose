@@ -14,6 +14,7 @@ Each project fact has one authoritative home. Other documents link to that owner
 | `HANDOFF.md` | The next work session | Current repository state, evidence, immediate next steps, recent sessions | Permanent design rules |
 | `ARCHITECTURE.md` | Developers and reviewers | Planned and implemented system shape, interfaces, invariants, state, failure modes | Choice history or chronological progress |
 | `SOURCE_FORMAT.md` | Parser, editor, and export developers | Normative `book.txt` and chapter grammar, recovery, diagnostics, and source ranges | Parser implementation or user help |
+| `USER_GUIDE.md` | Writers and users | User help for implemented source format, backups, conflict choices, restore, handoff ownership, and late revisions | Normative parser rules, architecture, or planned features |
 | `DECISIONS.md` | Future decision-makers | Accepted and proposed choices, alternatives, consequences, tensions, questions | Routine implementation detail |
 | `TESTING.md` | Contributors and release owners | Commands, proof boundaries, fixtures, methods, pitfalls | A duplicate of dated test results |
 | `SECURITY.md` | Users and developers | Assets, threats, secure defaults, reporting and response | Full incident evidence or general architecture |
@@ -42,7 +43,7 @@ Each project fact has one authoritative home. Other documents link to that owner
 Create these only when their roadmap item produces real content, then add them to the ownership table:
 
 - `docs/archive/plainchant-lineage.md` at `P0-03`, for copied-file lineage and relevant upstream traps;
-- user help at `P5-06`, derived from implemented behaviour;
+- `docs/USER_GUIDE.md` at `P5-06`, derived from implemented behaviour;
 - platform runbooks if packaging, release, migration, or recovery requires a repeatable procedure;
 - sanitized incident reviews when an event produces durable lessons.
 

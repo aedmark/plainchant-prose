@@ -707,13 +707,15 @@
             return title || 'Untitled Book';
         }
         const html = files.html || entries['index.html'] || Object.values(entries)[0] || '';
-        return HtmlAst.extractTitle(html);
+        if (HtmlAst && typeof HtmlAst.extractTitle === 'function') return HtmlAst.extractTitle(html);
+        const match = String(html).match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        return match ? match[1].trim() : 'Untitled Book';
     }
 
     function setTitle(rawOrFiles, title) {
         const isStr = typeof rawOrFiles === 'string';
         const files = isStr ? unpack(rawOrFiles) : Object.assign({}, rawOrFiles);
-        files.html = HtmlAst.setTitle(files.html || '', title);
+        if (HtmlAst && typeof HtmlAst.setTitle === 'function') files.html = HtmlAst.setTitle(files.html || '', title);
         if (files.entries) files.entries['index.html'] = files.html;
         return isStr ? pack(files) : files;
     }
@@ -830,6 +832,7 @@
         const htmlText = f.html != null ? f.html : (entries['index.html'] || '');
         const cssText = f.css != null ? f.css : (entries[cssFile] || '');
         const jsText = f.js != null ? f.js : (entries['script.js'] || '');
+        if (!HtmlAst || !CssAst) return { elements: 0, rules: 0, jsLines: 0 };
         const htmlAst = HtmlAst.parse(htmlText);
         const cssAst = CssAst.parse(cssText);
         const jsLines = String(jsText).trim() ? String(jsText).split('\n').length : 0;

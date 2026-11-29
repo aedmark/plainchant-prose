@@ -6,10 +6,11 @@
     const BookIndex = typeof module === 'object' && module.exports ? require('./book-index.js') : root.BookIndex;
     const Prose = typeof module === 'object' && module.exports ? require('./prose.js') : root.Prose;
     const Splice = typeof module === 'object' && module.exports ? require('./splice.js') : root.Splice;
-    const api = factory(BookIndex, Prose, Splice);
+    const Finding = typeof module === 'object' && module.exports ? require('./finding.js') : root.Finding;
+    const api = factory(BookIndex, Prose, Splice, Finding);
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.BookChange = api;
-})(typeof self !== 'undefined' ? self : this, function (BookIndex, Prose, Splice) {
+})(typeof self !== 'undefined' ? self : this, function (BookIndex, Prose, Splice, Finding) {
     'use strict';
 
     function deepFreeze(value) {
@@ -25,6 +26,39 @@
 
     function isResearchPath(path) {
         return typeof path === 'string' && path.split('/')[0].toLowerCase() === 'research';
+    }
+
+    function collectInlineText(inlines, out) {
+        if (!Array.isArray(inlines)) return;
+        inlines.forEach(function (node) {
+            if (node.type === 'text' && typeof node.text === 'string') out.push(node.text);
+            else if (Array.isArray(node.children)) collectInlineText(node.children, out);
+        });
+    }
+
+    function sceneExcerpt(scene) {
+        if (!scene || !Array.isArray(scene.blocks)) return '';
+        const chunks = [];
+        scene.blocks.forEach(function (block) {
+            if (block.type === 'heading') {
+                const parts = [];
+                collectInlineText(block.inlines, parts);
+                const joined = parts.join('').trim();
+                if (joined) chunks.push(joined);
+            } else if ((block.type === 'paragraph' || block.type === 'quote') && Array.isArray(block.lines)) {
+                const lineTexts = [];
+                block.lines.forEach(function (line) {
+                    const parts = [];
+                    collectInlineText(line.inlines, parts);
+                    const joined = parts.join('').trim();
+                    if (joined) lineTexts.push(joined);
+                });
+                if (lineTexts.length) chunks.push(lineTexts.join(' '));
+            }
+        });
+        const full = chunks.join(' ').replace(/\s+/g, ' ').trim();
+        if (full.length <= 120) return full;
+        return full.slice(0, 119).trimEnd() + '\u2026';
     }
 
     function binder(files, options) {
@@ -82,6 +116,7 @@
                     range: scene.range,
                     breakRange: scene.breakRange,
                     synopsis: scene.synopsis ? scene.synopsis.text : null,
+                    excerpt: sceneExcerpt(scene),
                     hasPrintableContent: scene.hasPrintableContent,
                     label: scene.synopsis ? scene.synopsis.text : 'Scene ' + (idx + 1)
                 };
@@ -543,12 +578,160 @@
         });
     }
 
+    function findInBook(files, query, options) {
+        const sourceMap = files && typeof files === 'object' ? files : {};
+        const opts = options || {};
+        const caseSensitive = Boolean(opts.caseSensitive);
+        const maxMatches = Number.isInteger(opts.maxMatches) && opts.maxMatches > 0 ? opts.maxMatches : 5000;
+        const search = typeof query === 'string' ? query : '';
+        if (!search) {
+            return deepFreeze({ query: '', caseSensitive: caseSensitive, chapters: [], total: 0, truncated: false });
+        }
+        const index = BookIndex.read(typeof sourceMap['book.txt'] === 'string' ? sourceMap['book.txt'] : '', opts);
+        const chapters = [];
+        let total = 0;
+        let truncated = false;
+        const seen = new Set();
+
+        for (const entry of index.chapterEntries) {
+            if (!entry.valid || !entry.indexed || seen.has(entry.path)) continue;
+            seen.add(entry.path);
+            if (typeof sourceMap[entry.path] !== 'string') continue;
+            const source = sourceMap[entry.path];
+            const hits = Finding.findAll(source, search, { caseSensitive: caseSensitive });
+            if (!hits.length) continue;
+            const firstLine = source.split('\n', 1)[0].replace(/\r$/, '');
+            const parsedTitle = Prose.parseChapter(firstLine, entry.path).title;
+            const title = parsedTitle ? parsedTitle.text : entry.path;
+
+            let line = 1;
+            let scanned = 0;
+            let lineStart = 0;
+            const matches = [];
+            for (const hit of hits) {
+                if (total >= maxMatches) { truncated = true; break; }
+                for (let i = scanned; i < hit.start; i++) {
+                    if (source.charCodeAt(i) === 10) { line++; lineStart = i + 1; }
+                }
+                scanned = hit.start;
+                const lineEndAt = source.indexOf('\n', hit.end);
+                const lineEnd = lineEndAt === -1 ? source.length : lineEndAt;
+                const cleanLineEnd = lineEnd > lineStart && source.charAt(lineEnd - 1) === '\r' ? lineEnd - 1 : lineEnd;
+                const from = Math.max(lineStart, hit.start - 30);
+                const to = Math.min(cleanLineEnd, hit.end + 50);
+                matches.push({
+                    path: entry.path,
+                    start: hit.start,
+                    end: hit.end,
+                    line: line,
+                    column: hit.start - lineStart + 1,
+                    before: ((from > lineStart ? '\u2026' : '') + source.slice(from, hit.start).replace(/^\s+/, '')).replace(/\r/g, ''),
+                    hit: source.slice(hit.start, Math.min(hit.end, cleanLineEnd)).replace(/\r/g, ''),
+                    after: (source.slice(Math.min(hit.end, cleanLineEnd), to) + (to < cleanLineEnd ? '\u2026' : '')).replace(/\r/g, '')
+                });
+                total++;
+            }
+            if (matches.length) chapters.push({ path: entry.path, title: title, matches: matches });
+            if (truncated) break;
+        }
+        return deepFreeze({ query: search, caseSensitive: caseSensitive, chapters: chapters, total: total, truncated: truncated });
+    }
+
+    function chapterEol(source) {
+        const idx = source.indexOf('\n');
+        return idx > 0 && source.charAt(idx - 1) === '\r' ? '\r\n' : '\n';
+    }
+
+    function planReplace(files, query, replacement, options) {
+        const sourceMap = files && typeof files === 'object' ? files : {};
+        const opts = options || {};
+        if (typeof query !== 'string' || !query) {
+            return refusal('replace-query-empty', 'Enter text to find before replacing.');
+        }
+        if (typeof replacement !== 'string') {
+            return refusal('replace-text-invalid', 'Replacement text must be a string.');
+        }
+        const index = BookIndex.read(typeof sourceMap['book.txt'] === 'string' ? sourceMap['book.txt'] : '', opts);
+        const validOrder = [];
+        const seen = new Set();
+        index.chapterEntries.forEach(function (entry) {
+            if (entry.valid && entry.indexed && !seen.has(entry.path) && typeof sourceMap[entry.path] === 'string') {
+                seen.add(entry.path);
+                validOrder.push(entry.path);
+            }
+        });
+        const validSet = new Set(validOrder);
+        const editsByPath = new Map();
+
+        if (Array.isArray(opts.matches)) {
+            if (!opts.matches.length) return refusal('replace-no-matches', 'There are no matches to replace.');
+            for (const match of opts.matches) {
+                if (!match || typeof match.path !== 'string' || !validSet.has(match.path)) {
+                    return refusal('replace-chapter-invalid', 'A reviewed match belongs to an unlisted or missing chapter.');
+                }
+                const source = sourceMap[match.path];
+                if (!Number.isInteger(match.start) || !Number.isInteger(match.end) ||
+                    match.start < 0 || match.end < match.start || match.end > source.length ||
+                    source.slice(match.start, match.end) !== match.expected) {
+                    return refusal('replace-range-stale', 'Chapter ' + match.path + ' changed before replacing.');
+                }
+                if (!editsByPath.has(match.path)) editsByPath.set(match.path, []);
+                editsByPath.get(match.path).push({
+                    start: match.start,
+                    end: match.end,
+                    text: replacement.replace(/\r?\n/g, chapterEol(source))
+                });
+            }
+        } else {
+            const found = findInBook(sourceMap, query, opts);
+            if (found.truncated) {
+                return refusal('replace-truncated', 'Too many matches to replace in one batch.');
+            }
+            if (!found.total) return refusal('replace-no-matches', 'No matches found.');
+            found.chapters.forEach(function (chapter) {
+                const source = sourceMap[chapter.path];
+                const eol = chapterEol(source);
+                const text = replacement.replace(/\r?\n/g, eol);
+                editsByPath.set(chapter.path, chapter.matches.map(function (m) {
+                    return { start: m.start, end: m.end, text: text };
+                }));
+            });
+        }
+
+        const changes = [];
+        let count = 0;
+        for (const path of validOrder) {
+            const edits = editsByPath.get(path);
+            if (!edits || !edits.length) continue;
+            const before = sourceMap[path];
+            let after;
+            try { after = Splice.apply(before, edits); }
+            catch (error) { return refusal(error.code || 'replace-splice-invalid', error.message); }
+            if (after === before) continue;
+            changes.push({ path: path, role: 'chapter', before: before, after: after, edits: edits });
+            count += edits.length;
+        }
+        if (!changes.length) return refusal('replace-unchanged', 'The replacement matches existing text.');
+        return deepFreeze({
+            ok: true,
+            code: 'book-replace-ready',
+            kind: 'book-replace',
+            label: 'Replace ' + count + (count === 1 ? ' match' : ' matches') + ' across ' +
+                changes.length + (changes.length === 1 ? ' chapter' : ' chapters'),
+            count: count,
+            changes: changes,
+            focus: { type: 'chapter', path: changes[0].path }
+        });
+    }
+
     return deepFreeze({
         binder: binder,
         planIndexReorder: planIndexReorder,
         planIndexMove: planIndexMove,
         planSceneMove: planSceneMove,
         planSceneStep: planSceneStep,
+        findInBook: findInBook,
+        planReplace: planReplace,
         apply: apply,
         invert: invert
     });

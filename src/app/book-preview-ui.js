@@ -24,16 +24,47 @@ function scheduleBookPreview() {
     }
 }
 
+function highlightBookPreviewMatches(rootNode, query, caseSensitive) {
+    if (!query) return;
+    const matches = Finding.findAll(rootNode.textContent || '', query, { caseSensitive });
+    if (!matches.length) return;
+    const walker = document.createTreeWalker(rootNode, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let current;
+    while ((current = walker.nextNode())) nodes.push(current);
+    for (const textNode of nodes) {
+        const value = textNode.nodeValue || '';
+        const hits = Finding.findAll(value, query, { caseSensitive });
+        if (!hits.length) continue;
+        const frag = document.createDocumentFragment();
+        let cursor = 0;
+        for (const hit of hits) {
+            if (hit.start > cursor) frag.append(document.createTextNode(value.slice(cursor, hit.start)));
+            const mark = document.createElement('mark');
+            mark.className = 'book-preview-match';
+            mark.textContent = value.slice(hit.start, hit.end);
+            frag.append(mark);
+            cursor = hit.end;
+        }
+        if (cursor < value.length) frag.append(document.createTextNode(value.slice(cursor)));
+        textNode.replaceWith(frag);
+    }
+}
+
 function renderBookPreview() {
     bookPreviewFrame = 0;
     if (bookReadingPreview.hidden) return;
     const file = bookSourceFiles.get(bookSourceSelect.value);
-    if (file === renderedBookPreview?.file && file.text === renderedBookPreview.text) return;
+    const findQuery = typeof bookFindOpen !== 'undefined' && bookFindOpen ? bookFindInput.value : '';
+    const findCase = typeof bookFindCaseSensitive !== 'undefined' ? Boolean(bookFindCaseSensitive) : false;
+    if (file === renderedBookPreview?.file && file.text === renderedBookPreview.text &&
+        findQuery === renderedBookPreview.findQuery && findCase === renderedBookPreview.findCase) return;
 
     const chapter = Prose.parseChapter(file.text, file.path);
     const template = document.createElement('template');
     // Prose.toHTML escapes source text and emits only the grammar's reading elements.
     template.innerHTML = Prose.toHTML(chapter);
+    if (findQuery) highlightBookPreviewMatches(template.content, findQuery, findCase);
     for (const note of template.content.querySelectorAll('.endnotes li')) note.tabIndex = -1;
     if (!template.content.childElementCount) {
         const message = document.createElement('p');
@@ -49,7 +80,7 @@ function renderBookPreview() {
         bookPreviewContent.replaceChildren(template.content);
         bookReadingPreview.scrollTop = 0;
     }
-    renderedBookPreview = { file, text: file.text, bookId: file.bookId, path: file.path };
+    renderedBookPreview = { file, text: file.text, bookId: file.bookId, path: file.path, findQuery, findCase };
 }
 
 function patchBookPreview(fragment) {

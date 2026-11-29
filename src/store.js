@@ -893,6 +893,7 @@
         addHandoff: function (db, record) { return putAuxiliary(db, HANDOFFS, 'handoff', record, true); },
         loadBookUi: function (db, bookId) { return getStoreRecords(db, BOOK_UI, bookId); },
         loadTargets: function (db) { return getStoreRecords(db, TARGETS); },
+        loadTarget: function (db, bookId) { return getStoreRecords(db, TARGETS, bookId); },
         loadFolderLinks: function (db) { return getStoreRecords(db, FOLDER_LINKS); },
         loadFolderLink: function (db, bookId) { return getStoreRecords(db, FOLDER_LINKS, bookId); },
         establishFolderBaseline: establishFolderBaseline,

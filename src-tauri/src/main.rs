@@ -25,17 +25,32 @@ fn read_book_entry(authority_id: String, path: String, expected_exact: Option<St
     state.read(&authority_id, &path, expected_exact.as_deref())
 }
 
+const MAX_ARCHIVE_BYTES: usize = 320 * 1024 * 1024;
+
+fn validate_write_payload(kind: &str, text: Option<String>, data: Option<String>, path: &str) -> Result<Vec<u8>, NativeError> {
+    match kind {
+        "text" if data.is_none() => Ok(text.unwrap_or_default().into_bytes()),
+        "binary" if text.is_none() => decode_base64(data.as_deref().unwrap_or(""))
+            .ok_or_else(|| NativeError { code: "folder-binary-invalid".into(),
+                message: "The research file data is not valid base64.".into(), path: Some(path.into()) }),
+        _ => Err(NativeError { code: "folder-payload-invalid".into(),
+            message: "The write payload kind does not match its data.".into(), path: Some(path.into()) }),
+    }
+}
+
+fn validate_archive_payload(data: &str, label: &str) -> Result<Vec<u8>, String> {
+    if data.len() > MAX_ARCHIVE_BYTES.div_ceil(3) * 4 {
+        return Err(format!("The {label} exceeds 320 MiB."));
+    }
+    decode_base64(data)
+        .filter(|bytes| bytes.len() <= MAX_ARCHIVE_BYTES && bytes.starts_with(b"PK\x03\x04"))
+        .ok_or_else(|| format!("The {label} is invalid."))
+}
+
 #[tauri::command]
 fn write_book_entry(authority_id: String, path: String, kind: String, text: Option<String>, data: Option<String>,
     expected_exact: Option<String>, state: tauri::State<NativeBookState>) -> Result<MutationReceipt, NativeError> {
-    let bytes = match kind.as_str() {
-        "text" if data.is_none() => text.unwrap_or_default().into_bytes(),
-        "binary" if text.is_none() => decode_base64(data.as_deref().unwrap_or(""))
-            .ok_or_else(|| NativeError { code: "folder-binary-invalid".into(),
-                message: "The research file data is not valid base64.".into(), path: Some(path.clone()) })?,
-        _ => return Err(NativeError { code: "folder-payload-invalid".into(),
-            message: "The write payload kind does not match its data.".into(), path: Some(path.clone()) }),
-    };
+    let bytes = validate_write_payload(&kind, text, data, &path)?;
     state.write(&authority_id, &path, &bytes, expected_exact.as_deref())
 }
 
@@ -112,21 +127,20 @@ fn with_epub_extension(path: PathBuf) -> PathBuf {
 // The EPUB handoff is unrelated to folder authority and retains its explicit Save dialog (D-005).
 #[tauri::command]
 fn save_book_file(name: String, data: String) -> Result<Option<String>, String> {
-    let bytes = decode_base64(&data).ok_or_else(|| "The book's data could not be read.".to_string())?;
+    let bytes = validate_archive_payload(&data, "EPUB book")?;
     let picked = rfd::FileDialog::new().set_title("Save the Book").set_file_name(book_file_name(&name))
         .add_filter("EPUB book", &["epub"]).save_file();
     let Some(chosen) = picked else { return Ok(None); };
     let path = with_epub_extension(chosen);
-    fs::write(&path, bytes).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(Some(path.to_string_lossy().into_owned()))
+    fs::write(&path, bytes).map_err(|_| "The EPUB book could not be saved.".to_string())?;
+    let file_name = path.file_name().map(|entry| entry.to_string_lossy().into_owned())
+        .unwrap_or_else(|| book_file_name(&name));
+    Ok(Some(file_name))
 }
 
 #[tauri::command]
 fn save_working_copy_zip(name: String, data: String) -> Result<bool, String> {
-    const MAX_ZIP_BYTES: usize = 320 * 1024 * 1024;
-    if data.len() > MAX_ZIP_BYTES.div_ceil(3) * 4 { return Err("The working copy ZIP exceeds 320 MiB.".into()); }
-    let bytes = decode_base64(&data).filter(|bytes| bytes.len() <= MAX_ZIP_BYTES && bytes.starts_with(b"PK\x03\x04"))
-        .ok_or_else(|| "The working copy ZIP is invalid.".to_string())?;
+    let bytes = validate_archive_payload(&data, "working copy ZIP")?;
     let Some(mut path) = rfd::FileDialog::new().set_title("Save a Working Copy ZIP")
         .set_file_name(plain_file_name(&name, "zip", "working-copy")).add_filter("Book ZIP", &["zip"]).save_file()
         else { return Ok(false); };
@@ -167,6 +181,124 @@ mod tests {
         serializable::<MoveReceipt>();
         serializable::<FileDescriptor>();
         serializable::<RecoveryEntry>();
+    }
+
+    #[test]
+    fn tauri_context_enforces_strict_csp_disabled_global_tauri_and_linux_config() {
+        let ctx: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let cfg = ctx.config();
+        assert!(!cfg.app.with_global_tauri);
+        assert_eq!(cfg.product_name.as_deref(), Some("Plainchant Prose"));
+        assert_eq!(cfg.identifier, "io.plainchant.prose");
+        assert_eq!(cfg.version.as_deref(), Some("0.1.0"));
+        assert_eq!(cfg.app.windows.len(), 1);
+        assert_eq!(cfg.app.windows[0].label, "main");
+        assert_eq!(cfg.app.windows[0].url, tauri::WebviewUrl::App("app.html".into()));
+        assert!(!cfg.app.security.asset_protocol.enable);
+        assert_eq!(cfg.app.security.dangerous_disable_asset_csp_modification,
+            tauri::utils::config::DisabledCspModificationKind::default());
+        assert!(cfg.bundle.active);
+        assert!(cfg.bundle.file_associations.is_none());
+        let csp = cfg.app.security.csp.as_ref().expect("CSP must be configured").to_string();
+        for directive in [
+            "default-src 'self'", "script-src 'self' 'nonce-plainchant-prose-stage'",
+            "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self'",
+            "connect-src 'self' ipc: http://ipc.localhost", "object-src 'none'", "base-uri 'self'",
+            "form-action 'none'", "frame-src 'self' blob:", "frame-ancestors 'none'",
+        ] {
+            assert!(csp.contains(directive), "missing CSP directive {directive} in {csp}");
+        }
+        assert!(!csp.contains("unsafe-eval"));
+        let script_src = csp.split(';').find(|part| part.trim().starts_with("script-src")).unwrap();
+        assert!(!script_src.contains("unsafe-inline"));
+    }
+
+    #[test]
+    fn runtime_authority_allows_only_local_main_event_listen_and_unlisten() {
+        let mut ctx: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let auth = ctx.runtime_authority_mut();
+        assert!(auth.resolve_access("plugin:event|listen", "main", "main", &tauri::ipc::Origin::Local).is_some());
+        assert!(auth.resolve_access("plugin:event|unlisten", "main", "main", &tauri::ipc::Origin::Local).is_some());
+        for denied in [
+            "plugin:event|emit", "plugin:event|emit_to", "plugin:window|create", "plugin:window|close",
+            "plugin:window|set_title", "plugin:webview|create_webview", "plugin:webview|internal_toggle_devtools",
+            "plugin:webview|print", "plugin:path|resolve", "plugin:app|version", "plugin:resources|close",
+            "plugin:tray|new", "plugin:menu|new", "plugin:fs|read_file", "plugin:shell|execute",
+            "plugin:opener|open_url", "plugin:dialog|open",
+        ] {
+            assert!(auth.resolve_access(denied, "main", "main", &tauri::ipc::Origin::Local).is_none(),
+                "{denied} must not be allowed");
+        }
+        for window in ["other", "stage"] {
+            assert!(auth.resolve_access("plugin:event|listen", window, window, &tauri::ipc::Origin::Local).is_none());
+            assert!(auth.resolve_access("plugin:event|unlisten", window, window, &tauri::ipc::Origin::Local).is_none());
+        }
+        for raw in ["https://example.com", "http://127.0.0.1:8081"] {
+            let remote = tauri::ipc::Origin::Remote { url: raw.parse().unwrap() };
+            assert!(auth.resolve_access("plugin:event|listen", "main", "main", &remote).is_none());
+            assert!(auth.resolve_access("plugin:event|unlisten", "main", "main", &remote).is_none());
+        }
+    }
+
+    #[test]
+    fn embedded_assets_include_prose_frontend_and_exclude_removed_scribe_files() {
+        let ctx: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let assets = ctx.assets();
+        for expected in [
+            "app.html", "index.html", "manifest.webmanifest", "sw.js",
+            "src/prose.js", "src/app/tauri-book-folder.js",
+        ] {
+            assert!(assets.get(&tauri::utils::assets::AssetKey::from(expected)).is_some(),
+                "missing embedded asset {expected}");
+        }
+        for removed in [
+            "src/book-stage.js", "src/preview.js", "src/qr.js",
+            "src/book-a11y.js", "src/example-book.js", "src/app/stage-book.js",
+            "src/app/stage.js", "src/app/inspector-ui.js", "src/vendor/prism/prism.js",
+            "src/code-shade.js",
+        ] {
+            assert!(assets.get(&tauri::utils::assets::AssetKey::from(removed)).is_none(),
+                "stale Scribe asset leaked into dist: {removed}");
+        }
+    }
+
+    #[test]
+    fn native_command_payload_and_authority_allow_lists() {
+        assert_eq!(validate_write_payload("text", Some("abc".into()), None, "a.md").unwrap(), b"abc");
+        assert_eq!(validate_write_payload("binary", None, Some("aGVsbG8=".into()), "research/a.bin").unwrap(), b"hello");
+        assert_eq!(validate_write_payload("text", Some("abc".into()), Some("YQ==".into()), "a.md").unwrap_err().code,
+            "folder-payload-invalid");
+        assert_eq!(validate_write_payload("other", Some("abc".into()), None, "a.md").unwrap_err().code,
+            "folder-payload-invalid");
+        assert_eq!(validate_write_payload("binary", None, Some("not-base64!".into()), "research/a.bin").unwrap_err().code,
+            "folder-binary-invalid");
+
+        assert_eq!(validate_archive_payload("UEsDBBQ=", "EPUB book").unwrap(), b"PK\x03\x04\x14");
+        assert!(validate_archive_payload("aGVsbG8=", "EPUB book").is_err());
+        assert!(validate_archive_payload("not-base64!", "EPUB book").is_err());
+        assert!(validate_archive_payload(&"A".repeat(MAX_ARCHIVE_BYTES.div_ceil(3) * 4 + 4), "working copy ZIP").is_err());
+
+        assert_eq!(plain_file_name("../../evil\nname?.zip", "zip", "working-copy"), "evilname.zip");
+        assert_eq!(plain_file_name(" .. ", "zip", "working-copy"), "working-copy.zip");
+
+        let state = NativeBookState::default();
+        let bad = "ungranted-authority";
+        assert_eq!(state.scan(bad).unwrap_err().code, "folder-authority-invalid");
+        assert_eq!(state.read(bad, "book.txt", None).unwrap_err().code, "folder-authority-invalid");
+        assert_eq!(state.write(bad, "book.txt", b"x", None).unwrap_err().code, "folder-authority-invalid");
+        assert_eq!(state.delete(bad, "book.txt", "sha256:0").unwrap_err().code, "folder-authority-invalid");
+        assert_eq!(state.move_entry(bad, "a.md", "b.md", "sha256:0", None).unwrap_err().code, "folder-authority-invalid");
+        assert_eq!(state.finalize(bad, &[]).unwrap_err().code, "folder-authority-invalid");
+        assert_eq!(state.rollback(bad, &[]).unwrap_err().code, "folder-authority-invalid");
+        assert_eq!(state.review_recovery(bad).unwrap_err().code, "folder-authority-invalid");
+        assert_eq!(state.resolve_recovery(bad, &[], false).unwrap_err().code, "folder-authority-invalid");
+        assert_eq!(state.stop_watch(bad).unwrap_err().code, "folder-authority-invalid");
+        assert_eq!(state.release(bad, "book-1").unwrap_err().code, "folder-authority-invalid");
+
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(state.authorize_root("", temp.path().to_path_buf()).unwrap_err().code, "book-id-invalid");
+        assert_eq!(state.authorize_root("bad\nid", temp.path().to_path_buf()).unwrap_err().code, "book-id-invalid");
+        assert_eq!(state.authorize_root(&"x".repeat(201), temp.path().to_path_buf()).unwrap_err().code, "book-id-invalid");
     }
 }
 

@@ -20,7 +20,13 @@ function closeModal(overlay) {
     overlay.classList.remove('active');
     if (entry.onClose) entry.onClose();
     const visible = (el) => el && el !== document.body && document.contains(el) && el.getClientRects().length > 0;
-    const back = [entry.opener, menuBtn, editor].find(visible);
+    const back = [
+        entry.opener,
+        document.getElementById('bookChapterEditor'),
+        document.getElementById('bookLibrarySource'),
+        document.getElementById('bookHelpBtn'),
+        document.getElementById('bookSettingsBtn')
+    ].find(visible);
     if (back) back.focus({ preventScroll: true });
 }
 

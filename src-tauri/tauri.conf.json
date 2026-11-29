@@ -10,7 +10,7 @@
     "withGlobalTauri": false,
     "windows": [
       {
-        "title": "Plainchant Prose — Long-Form Writer",
+        "title": "Plainchant Prose: Long-Form Writer",
         "url": "app.html",
         "width": 1440,
         "height": 900,
@@ -25,7 +25,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["deb", "rpm", "appimage"],
+    "category": "Productivity",
+    "shortDescription": "Offline-first plain-text long-form writer",
+    "longDescription": "Write long-form books in plain Markdown files, keep a local working copy, and hand finished manuscripts to Plainchant Scribe as EPUB 3.3.",
+    "publisher": "Andrew Edmark",
+    "homepage": "https://github.com/aedmark/plainchant-prose",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
     "icon": [
       "icons/icon.png"
     ],

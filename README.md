@@ -29,6 +29,8 @@ The first release is designed around five constraints:
 
 ## Start here
 
+- [docs/USER_GUIDE.md](docs/USER_GUIDE.md) documents implemented workflows for source format, backups, conflict
+  choices, restore, handoff ownership, and late revisions.
 - [BRIEF.md](BRIEF.md) is the maintainer's original product brief.
 - [ROADMAP.md](ROADMAP.md) breaks the work into independently verifiable phases and release gates.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) defines the planned components, data flow, and invariants.
@@ -49,8 +51,9 @@ IndexedDB v3 schema and transaction adapter. `P1-05` adds the callable multi-fil
 soft-delete session. `P1-06` adds the pure three-way folder-conflict rules, callable fingerprint-checked sync session,
 and bounded explicit browser book package. `P1-07` adds dialog-scoped, Linux-confined Tauri book-folder commands with
 exact native preflights and retained rollback material. `P2-01` adds the Books workspace for ZIP import and locally
-saved chapter edits. Linked-folder and recovery workflows remain in development.
-See
+saved chapter edits; Phases 2–4 and `P5-01`–`P5-06` add the Binder, Corkboard, Find & replace, Scribe EPUB 3.3 handoff,
+printable word counts, targets, versions, narration, combined Markdown and DOCX export, offline PWA support, Linux `.deb`
+packaging, accessibility checks, abuse-case hardening, release-fixture verification, and user help. See
 [the lineage record](docs/archive/plainchant-lineage.md) and [the roadmap](ROADMAP.md).
 
 ## Documentation check

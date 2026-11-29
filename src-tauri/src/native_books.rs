@@ -22,6 +22,7 @@ const MAX_FILES: usize = 10_000;
 const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_RESEARCH_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_TEXT_UTF16: usize = 5_242_880;
+const MAX_RESEARCH_DEPTH: usize = 32;
 const RECOVERY_DIR: &str = ".plainchant-prose-recovery";
 const MAX_JOURNAL_BYTES: u64 = 8192;
 
@@ -303,10 +304,29 @@ fn secure_open(_root: &File, path: &str, _flags: ()) -> NativeResult<File> {
 
 #[cfg(target_os = "linux")]
 fn read_confined(root: &File, path: &str) -> NativeResult<Vec<u8>> {
-    let fd = secure_open(root, path, OFlags::RDONLY | OFlags::NOFOLLOW)?;
-    let mut file = File::from(fd);
+    let fd = secure_open(root, path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK)?;
+    let file = File::from(fd);
+    let meta = file.metadata().map_err(|error| io_error("folder-read-failed", Some(path), error))?;
+    if !meta.is_file() {
+        return Err(NativeError::at("folder-entry-unsupported", path, "Managed book entries must be ordinary files."));
+    }
+    let is_text = path == "book.txt" || path.to_ascii_lowercase().ends_with(".md");
+    let cap = if is_text { MAX_TEXT_UTF16 as u64 * 4 } else { MAX_RESEARCH_BYTES };
+    let too_large = || {
+        if is_text {
+            NativeError::at("folder-text-too-large", path, "A manuscript file exceeds the text limit.")
+        } else {
+            NativeError::at("folder-research-too-large", path, "A research file exceeds 64 MiB.")
+        }
+    };
+    if meta.len() > cap {
+        return Err(too_large());
+    }
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(|error| io_error("folder-read-failed", Some(path), error))?;
+    file.take(cap + 1).read_to_end(&mut bytes).map_err(|error| io_error("folder-read-failed", Some(path), error))?;
+    if bytes.len() as u64 > cap {
+        return Err(too_large());
+    }
     Ok(bytes)
 }
 
@@ -319,10 +339,14 @@ fn collect_research(
     selected: &SelectedRoot,
     current: &Path,
     prefix: &str,
+    depth: usize,
     entries: &mut Vec<FileDescriptor>,
     keys: &mut BTreeMap<String, String>,
     total: &mut u64,
 ) -> NativeResult<()> {
+    if depth > MAX_RESEARCH_DEPTH {
+        return Err(NativeError::at("folder-path-too-deep", prefix, "Research folders exceed the maximum nesting depth."));
+    }
     let listing = fs::read_dir(current).map_err(|error| io_error("folder-scan-failed", Some(prefix), error))?;
     for item in listing {
         let item = item.map_err(|error| io_error("folder-scan-failed", Some(prefix), error))?;
@@ -336,11 +360,14 @@ fn collect_research(
         }
         if meta.is_dir() {
             let _ = secure_open(&selected.root_file, &path, OFlags::RDONLY | OFlags::DIRECTORY)?;
-            collect_research(selected, &item.path(), &path, entries, keys, total)?;
+            collect_research(selected, &item.path(), &path, depth + 1, entries, keys, total)?;
         } else if meta.is_file() {
             let bytes = read_confined(&selected.root_file, &path)?;
             let (mark, _) = descriptor(&path, &bytes)?;
             add_descriptor(mark, entries, keys, total)?;
+        } else {
+            return Err(NativeError::at("folder-entry-unsupported", &path,
+                "Managed research entries must be ordinary files or directories."));
         }
     }
     Ok(())
@@ -405,7 +432,10 @@ impl NativeBookState {
         let mut warnings = Vec::new();
         let mut keys = BTreeMap::new();
         let mut total = 0;
-        let listing = fs::read_dir(&selected.root_path).map_err(|error| io_error("folder-scan-failed", None, error))?;
+        let listing = fs::read_dir(&selected.root_path).map_err(|error| {
+            let code = if error.kind() == std::io::ErrorKind::NotFound { "folder-missing" } else { "folder-scan-failed" };
+            io_error(code, None, error)
+        })?;
         for item in listing {
             let item = item.map_err(|error| io_error("folder-scan-failed", None, error))?;
             let name = item.file_name().into_string().map_err(|_| NativeError::new(
@@ -425,7 +455,7 @@ impl NativeBookState {
                         "The managed research entry must be an ordinary directory."));
                 }
                 let _ = secure_open(&selected.root_file, "research", OFlags::RDONLY | OFlags::DIRECTORY)?;
-                collect_research(selected, &item.path(), "research", &mut entries, &mut keys, &mut total)?;
+                collect_research(selected, &item.path(), "research", 1, &mut entries, &mut keys, &mut total)?;
             } else if managed_file {
                 if meta.file_type().is_symlink() || !meta.is_file() {
                     return Err(NativeError::at("folder-symlink-blocked", &name, "Managed book entries must be ordinary files."));
@@ -478,7 +508,7 @@ impl NativeBookState {
         };
         persist_recovery(selected, &record, previous.as_deref())?;
         if let Err(error) = confined_replace(selected, path, bytes, expected_exact) {
-            if matches!(error.code.as_str(), "folder-write-failed" | "folder-changed-before-write") {
+            if matches!(error.code.as_str(), "folder-write-failed" | "folder-disk-full" | "folder-changed-before-write") {
                 let _ = remove_recovery(selected, &operation_id);
             }
             return Err(error);
@@ -767,12 +797,38 @@ fn recovery_fd(selected: &SelectedRoot) -> NativeResult<OwnedFd> {
     secure_open(&selected.root_file, RECOVERY_DIR, OFlags::RDONLY | OFlags::DIRECTORY)
 }
 
+#[cfg(test)]
+thread_local! {
+    static INJECT_DISK_FULL_AT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+fn is_disk_full(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::StorageFull) || matches!(error.raw_os_error(), Some(28 | 122))
+}
+
+fn write_file_bytes(file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(test)]
+    if let Some(remaining) = INJECT_DISK_FULL_AT.with(|cell| cell.get()) {
+        if remaining == 1 {
+            INJECT_DISK_FULL_AT.with(|cell| cell.set(None));
+            return Err(std::io::Error::from_raw_os_error(28));
+        }
+        INJECT_DISK_FULL_AT.with(|cell| cell.set(Some(remaining - 1)));
+    }
+    file.write_all(bytes).and_then(|_| file.sync_all())
+}
+
 #[cfg(target_os = "linux")]
 fn create_file_at(dir: &OwnedFd, name: &str, bytes: &[u8]) -> NativeResult<()> {
     let fd = openat(dir, name, OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         Mode::from_raw_mode(0o600)).map_err(|error| io_error("folder-recovery-failed", Some(name), error))?;
     let mut file = File::from(fd);
-    file.write_all(bytes).and_then(|_| file.sync_all()).map_err(|error| io_error("folder-recovery-failed", Some(name), error))
+    if let Err(error) = write_file_bytes(&mut file, bytes) {
+        let _ = unlinkat(dir, name, AtFlags::empty());
+        let code = if is_disk_full(&error) { "folder-disk-full" } else { "folder-recovery-failed" };
+        return Err(io_error(code, Some(name), error));
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -784,10 +840,19 @@ fn sync_dir(dir: &OwnedFd, code: &str, path: Option<&str>) -> NativeResult<()> {
 #[cfg(target_os = "linux")]
 fn persist_recovery(selected: &SelectedRoot, record: &RecoveryRecord, previous: Option<&[u8]>) -> NativeResult<()> {
     let dir = recovery_fd(selected)?;
-    if let Some(bytes) = previous { create_file_at(&dir, &format!("{}.bak", record.operation_id), bytes)?; }
+    let bak_name = format!("{}.bak", record.operation_id);
+    if let Some(bytes) = previous { create_file_at(&dir, &bak_name, bytes)?; }
     let journal = serde_json::to_vec(record).map_err(|error| io_error("folder-recovery-failed", None, error))?;
-    create_file_at(&dir, &format!("{}.json", record.operation_id), &journal)?;
-    sync_dir(&dir, "folder-recovery-failed", None)
+    if let Err(error) = create_file_at(&dir, &format!("{}.json", record.operation_id), &journal) {
+        if previous.is_some() { let _ = unlinkat(&dir, bak_name.as_str(), AtFlags::empty()); }
+        return Err(error);
+    }
+    if let Err(error) = sync_dir(&dir, "folder-recovery-failed", None) {
+        let _ = unlinkat(&dir, format!("{}.json", record.operation_id).as_str(), AtFlags::empty());
+        if previous.is_some() { let _ = unlinkat(&dir, bak_name.as_str(), AtFlags::empty()); }
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -861,7 +926,11 @@ fn confined_replace(selected: &SelectedRoot, path: &str, bytes: &[u8], expected_
     let fd = openat(&parent, temp.as_str(), OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         Mode::from_raw_mode(0o600)).map_err(|error| io_error("folder-write-failed", Some(path), error))?;
     let mut file = File::from(fd);
-    file.write_all(bytes).and_then(|_| file.sync_all()).map_err(|error| io_error("folder-write-failed", Some(path), error))?;
+    if let Err(error) = write_file_bytes(&mut file, bytes) {
+        let _ = unlinkat(&parent, temp.as_str(), AtFlags::empty());
+        let code = if is_disk_full(&error) { "folder-disk-full" } else { "folder-write-failed" };
+        return Err(io_error(code, Some(path), error));
+    }
     let flags = if expected_exact.is_some() { RenameFlags::EXCHANGE } else { RenameFlags::NOREPLACE };
     if let Err(error) = renameat_with(&parent, temp.as_str(), &parent, name.as_str(), flags) {
         let _ = unlinkat(&parent, temp.as_str(), AtFlags::empty());
@@ -1138,5 +1207,140 @@ mod tests {
         assert_eq!(gate.observe(start), Some(1));
         assert_eq!(gate.observe(start + Duration::from_millis(249)), None);
         assert_eq!(gate.observe(start + Duration::from_millis(250)), Some(2));
+    }
+
+    #[test]
+    fn missing_folder_after_authorization_is_reported_without_panic() {
+        let dir = tempdir().unwrap();
+        let book_dir = dir.path().join("book");
+        fs::create_dir(&book_dir).unwrap();
+        fs::write(book_dir.join("book.txt"), "Title: Missing\nAuthor: A\nLanguage: en\n\nchapter.md\n").unwrap();
+        fs::write(book_dir.join("chapter.md"), "# Ch\n").unwrap();
+        let state = NativeBookState::default();
+        let grant = state.authorize_root("book-1", book_dir.clone()).unwrap();
+        fs::remove_dir_all(&book_dir).unwrap();
+        assert_eq!(state.scan(&grant.authority_id).unwrap_err().code, "folder-missing");
+        assert!(state.read(&grant.authority_id, "book.txt", None).is_err());
+        assert!(state.write(&grant.authority_id, "chapter.md", b"x", None).is_err());
+    }
+
+    #[test]
+    fn permission_revocation_blocks_write_delete_and_move_without_corrupting_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, state, grant) = selected_book();
+        let old = sha256(b"One\r\nTwo\r\n");
+        let original = fs::metadata(dir.path()).unwrap().permissions();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let w = state.write(&grant.authority_id, "chapter.md", b"Blocked", Some(&old));
+        let d = state.delete(&grant.authority_id, "chapter.md", &old);
+        let m = state.move_entry(&grant.authority_id, "chapter.md", "moved.md", &old, None);
+        fs::set_permissions(dir.path(), original).unwrap();
+        assert!(w.is_err());
+        assert!(d.is_err());
+        assert!(m.is_err());
+        assert_eq!(fs::read(dir.path().join("chapter.md")).unwrap(), b"One\r\nTwo\r\n");
+        assert!(!dir.path().join(RECOVERY_DIR).exists());
+        assert!(!fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".prose-")));
+        let ok = state.write(&grant.authority_id, "chapter.md", b"Recovered", Some(&old)).unwrap();
+        state.finalize(&grant.authority_id, &[ok.operation_id]).unwrap();
+    }
+
+    #[test]
+    fn disk_full_writes_clean_up_temp_and_recovery_and_preserve_target_bytes() {
+        let (dir, state, grant) = selected_book();
+        let old = sha256(b"One\r\nTwo\r\n");
+
+        // 1: ENOSPC while writing .bak
+        INJECT_DISK_FULL_AT.with(|cell| cell.set(Some(1)));
+        let err1 = state.write(&grant.authority_id, "chapter.md", b"New 1", Some(&old)).unwrap_err();
+        INJECT_DISK_FULL_AT.with(|cell| cell.set(None));
+        assert_eq!(err1.code, "folder-disk-full");
+        assert_eq!(fs::read(dir.path().join("chapter.md")).unwrap(), b"One\r\nTwo\r\n");
+        assert!(fs::read_dir(dir.path().join(RECOVERY_DIR)).unwrap().next().is_none());
+
+        // 2: ENOSPC while writing .json after .bak succeeded -> removes orphan .bak
+        INJECT_DISK_FULL_AT.with(|cell| cell.set(Some(2)));
+        let err2 = state.write(&grant.authority_id, "chapter.md", b"New 2", Some(&old)).unwrap_err();
+        INJECT_DISK_FULL_AT.with(|cell| cell.set(None));
+        assert_eq!(err2.code, "folder-disk-full");
+        assert_eq!(fs::read(dir.path().join("chapter.md")).unwrap(), b"One\r\nTwo\r\n");
+        assert!(fs::read_dir(dir.path().join(RECOVERY_DIR)).unwrap().next().is_none());
+
+        // 3: ENOSPC while writing .prose-write-* temp after recovery -> unlinks temp and cleans recovery
+        INJECT_DISK_FULL_AT.with(|cell| cell.set(Some(3)));
+        let err3 = state.write(&grant.authority_id, "chapter.md", b"New 3", Some(&old)).unwrap_err();
+        INJECT_DISK_FULL_AT.with(|cell| cell.set(None));
+        assert_eq!(err3.code, "folder-disk-full");
+        assert_eq!(fs::read(dir.path().join("chapter.md")).unwrap(), b"One\r\nTwo\r\n");
+        assert!(fs::read_dir(dir.path().join(RECOVERY_DIR)).unwrap().next().is_none());
+        assert!(!fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".prose-")));
+
+        // 4: Interrupted multi-file save: first succeeds, second hits ENOSPC -> rollback restores exact bytes
+        fs::write(dir.path().join("chapter2.md"), "Second").unwrap();
+        let old2 = sha256(b"Second");
+        let op1 = state.write(&grant.authority_id, "chapter.md", b"First changed", Some(&old)).unwrap();
+        INJECT_DISK_FULL_AT.with(|cell| cell.set(Some(3)));
+        let op2_err = state.write(&grant.authority_id, "chapter2.md", b"Second changed", Some(&old2)).unwrap_err();
+        INJECT_DISK_FULL_AT.with(|cell| cell.set(None));
+        assert_eq!(op2_err.code, "folder-disk-full");
+        state.rollback(&grant.authority_id, &[op1.operation_id]).unwrap();
+        assert_eq!(fs::read(dir.path().join("chapter.md")).unwrap(), b"One\r\nTwo\r\n");
+        assert_eq!(fs::read(dir.path().join("chapter2.md")).unwrap(), b"Second");
+    }
+
+    #[test]
+    fn oversized_text_and_sparse_binary_files_are_rejected_without_oom() {
+        let (dir, state, grant) = selected_book();
+        let big_text = vec![b'a'; MAX_TEXT_UTF16 + 1];
+        fs::write(dir.path().join("huge.md"), &big_text).unwrap();
+        assert_eq!(state.scan(&grant.authority_id).unwrap_err().code, "folder-text-too-large");
+        assert_eq!(state.read(&grant.authority_id, "huge.md", None).unwrap_err().code, "folder-text-too-large");
+        assert_eq!(state.write(&grant.authority_id, "huge2.md", &big_text, None).unwrap_err().code, "folder-text-too-large");
+        fs::remove_file(dir.path().join("huge.md")).unwrap();
+
+        fs::create_dir(dir.path().join("research")).unwrap();
+        let sparse = File::create(dir.path().join("research/sparse.bin")).unwrap();
+        sparse.set_len(1024 * 1024 * 1024).unwrap();
+        assert_eq!(state.read(&grant.authority_id, "research/sparse.bin", None).unwrap_err().code, "folder-research-too-large");
+        assert_eq!(state.scan(&grant.authority_id).unwrap_err().code, "folder-research-too-large");
+    }
+
+    #[test]
+    fn malicious_folder_layouts_reject_fifos_nested_symlinks_unicode_collisions_and_deep_trees() {
+        let (dir, state, grant) = selected_book();
+        let research = dir.path().join("research");
+        fs::create_dir(&research).unwrap();
+
+        let fifo_path = research.join("pipe.bin");
+        let mkfifo = std::process::Command::new("mkfifo").arg(&fifo_path).status().unwrap();
+        assert!(mkfifo.success());
+        assert_eq!(state.scan(&grant.authority_id).unwrap_err().code, "folder-entry-unsupported");
+        assert_eq!(state.read(&grant.authority_id, "research/pipe.bin", None).unwrap_err().code, "folder-entry-unsupported");
+        fs::remove_file(&fifo_path).unwrap();
+
+        let sub = research.join("sub");
+        fs::create_dir(&sub).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", sub.join("escape.bin")).unwrap();
+        assert_eq!(state.scan(&grant.authority_id).unwrap_err().code, "folder-symlink-blocked");
+        fs::remove_dir_all(&sub).unwrap();
+
+        fs::write(research.join("cafe\u{0301}.bin"), b"nfd").unwrap();
+        fs::write(research.join("caf\u{00e9}.bin"), b"nfc").unwrap();
+        assert_eq!(state.scan(&grant.authority_id).unwrap_err().code, "folder-name-collision");
+        fs::remove_file(research.join("cafe\u{0301}.bin")).unwrap();
+        fs::remove_file(research.join("caf\u{00e9}.bin")).unwrap();
+
+        let mut deep = research.clone();
+        for i in 0..35 {
+            deep = deep.join(format!("d{i}"));
+        }
+        fs::create_dir_all(&deep).unwrap();
+        assert_eq!(state.scan(&grant.authority_id).unwrap_err().code, "folder-path-too-deep");
+        fs::remove_dir_all(&research).unwrap();
+
+        let rec = dir.path().join(RECOVERY_DIR);
+        fs::create_dir(&rec).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", rec.join("operation-00000000000000000000000000000000.json")).unwrap();
+        assert_eq!(state.review_recovery(&grant.authority_id).unwrap_err().code, "folder-recovery-invalid");
     }
 }

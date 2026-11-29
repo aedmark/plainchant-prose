@@ -132,6 +132,8 @@ async function runBookFolderAction(progress, action, failureMessage) {
         return result;
     } catch (error) {
         if (error?.code === 'folder-index-missing') bookFolderMessage = 'Choose a folder containing book.txt.';
+        else if (error?.code === 'folder-missing') bookFolderMessage = 'The linked folder could not be found on disk.';
+        else if (error?.code === 'folder-disk-full') bookFolderMessage = 'The disk is full. No changes were written; free space and retry.';
         else if (error?.code === 'folder-already-linked') bookFolderMessage = 'That folder is already open. Release the existing access to select it again.';
         else if (error?.code === 'sync-crypto-unavailable') bookFolderMessage = 'Checking copies requires SHA-256 support in this window.';
         else if (error?.code === 'folder-compare-failed') bookFolderMessage = 'The saved working copy and folder could not be compared.';

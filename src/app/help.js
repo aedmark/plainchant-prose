@@ -1,5 +1,4 @@
 const helpModal = document.getElementById('help-modal');
-const helpBtn = document.getElementById('helpBtn');
 const helpLoadStarter = document.getElementById('helpLoadStarter');
 
 function openHelp() {
@@ -10,28 +9,27 @@ function renderShortcuts() {
     const box = document.getElementById('shortcutList');
     Shortcuts.GROUPS.forEach((group) => {
         const section = document.createElement('section');
-        const title = document.createElement('h4');
-        title.textContent = group.title;
-        const rows = document.createElement('dl');
+        const heading = document.createElement('h4');
+        heading.textContent = group.title;
+        const list = document.createElement('dl');
         group.items.forEach((item) => {
-            const keys = document.createElement('dt');
-            item.keys.forEach((combo, i) => {
-                if (i) keys.append(' or ');
+            const dt = document.createElement('dt');
+            item.keys.forEach((key, idx) => {
+                if (idx) dt.append(' / ');
                 const kbd = document.createElement('kbd');
-                kbd.textContent = combo;
-                keys.appendChild(kbd);
+                kbd.textContent = key;
+                dt.appendChild(kbd);
             });
-            const action = document.createElement('dd');
-            action.textContent = item.action;
-            rows.append(keys, action);
+            const dd = document.createElement('dd');
+            dd.textContent = item.action;
+            list.append(dt, dd);
         });
-        section.append(title, rows);
+        section.append(heading, list);
         box.appendChild(section);
     });
 }
 
 renderShortcuts();
-helpBtn.addEventListener('click', openHelp);
 document.getElementById('bookHelpBtn').addEventListener('click', openHelp);
 helpLoadStarter.addEventListener('click', () => {
     closeModal(helpModal);

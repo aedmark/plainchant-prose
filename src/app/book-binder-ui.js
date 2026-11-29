@@ -13,6 +13,10 @@ function resetBookBinderHistory() {
     bookBinderUndo = [];
     bookBinderRedo = [];
     updateBookBinderHistoryControls();
+    if (typeof updateBookCorkboard === 'function') updateBookCorkboard();
+    if (typeof updateBookFind === 'function') updateBookFind();
+    if (typeof refreshBookHandoffStatus === 'function') refreshBookHandoffStatus();
+    if (typeof refreshBookWordCounts === 'function') refreshBookWordCounts();
 }
 
 function updateBookBinderHistoryControls() {
@@ -26,6 +30,7 @@ function updateBookBinderHistoryControls() {
     for (const btn of bookBinderList.querySelectorAll('button')) {
         btn.disabled = busy || btn.dataset.binderDisabled === '1';
     }
+    if (typeof updateBookCorkboardHistoryControls === 'function') updateBookCorkboardHistoryControls();
 }
 
 function bookBinderFileMap() {
@@ -193,6 +198,10 @@ function renderBookBinder() {
         }
     }
     updateBookBinderHistoryControls();
+    if (typeof updateBookCorkboard === 'function') updateBookCorkboard();
+    if (typeof updateBookFind === 'function') updateBookFind();
+    if (typeof refreshBookHandoffStatus === 'function') refreshBookHandoffStatus();
+    if (typeof refreshBookWordCounts === 'function') refreshBookWordCounts();
 }
 
 function selectBookSource(path, sceneRangeStart) {
@@ -254,6 +263,12 @@ async function applyBookStructuralPlan(db, plan) {
 
 function restoreBinderFocus(focus) {
     if (!focus) return;
+    if (typeof bookCorkboard !== 'undefined' && !bookCorkboard.hidden && focus.type === 'scene' &&
+        focus.path != null && Number.isInteger(focus.sceneIndex)) {
+        const card = bookCorkboardGroups.querySelector('.book-corkboard-card[data-path="' + CSS.escape(focus.path) +
+            '"][data-scene-index="' + focus.sceneIndex + '"]');
+        if (card) { card.focus(); return; }
+    }
     let selector = null;
     if (focus.type === 'scene' && focus.path != null && Number.isInteger(focus.sceneIndex)) {
         selector = '[data-binder-kind="scene"][data-path="' + CSS.escape(focus.path) + '"][data-scene-index="' + focus.sceneIndex + '"] .book-binder-select';
@@ -281,6 +296,10 @@ async function commitBookBinderPlan(plan, recordHistory, announcement) {
         updateBookBinderHistoryControls();
         restoreBinderFocus(plan.focus);
         announceBookBinder(announcement || plan.label);
+        if (typeof recordBookDailyProgress === 'function') await recordBookDailyProgress();
+        if (typeof maybeTakeAutoBookVersion === 'function' && bookLibraryConnection && bookLibrarySelect.value) {
+            await maybeTakeAutoBookVersion(bookLibraryConnection, bookLibrarySelect.value);
+        }
     }
     return ok;
 }

@@ -697,6 +697,306 @@ one undo or redo restores all affected files byte-for-byte.
 missing chapter titles, and marks straddling a scene break refuse scene movement rather than corrupting source.
 Cross-chapter moves and index reorders update the binder selection and announce the result for assistive technology.
 
+## D-041 Corkboard scene cards share the binder transaction and announcements  (2026-11-28, status: accepted)
+
+**Decision:** Corkboard renders one card per scene across ordered chapters from `BookChange.binder`. Scenes without a
+synopsis remain visible with an explicit `No synopsis` label and a bounded plain-text excerpt derived only from
+printable blocks. Drag-and-drop and `Alt+Arrow` keyboard moves commit through `commitBookBinderPlan`, share the
+`bookBinderUndo` / `bookBinderRedo` stacks, and announce moves through `#bookBinderStatus`.
+
+**Consequences:** Private `[[note]]` and `/* boneyard */` text never enters corkboard cards. Focus mode hides the
+corkboard temporarily alongside navigation.
+
+## D-042 Whole-book find and replace checks reviewed ranges before one intent  (2026-11-28, status: accepted)
+
+**Decision:** `BookChange.findInBook` searches only valid, indexed chapters in `book.txt` order, ignoring unlisted
+files and `research/`. Reading preview derives `<mark class="book-preview-match">` highlights from the active query
+without altering chapter source. `BookChange.planReplace` verifies every reviewed `[start, end)` slice against
+`expected` before building chapter-newline-preserving splices and committing through `ProsePersistence.applyChange`
+on the shared undo stack.
+
+**Consequences:** Stale ranges or concurrent chapter edits refuse replacement before any file changes. Undo and redo
+restore all modified chapters byte-for-byte.
+
+## D-043 120,000-word performance budgets and reference noise margin  (2026-11-28, status: accepted)
+
+**Decision:** Deterministic fixtures at 60,000, 120,000, and 200,000 printable words (`test/perf-fixtures.js`) measure
+parse, first preview, keystroke redraw, binder build, whole-book search, durable save, and cross-chapter scene move
+over 7 warm runs (`npm run test:perf`). The 120,000-word budgets (`BUDGETS_120K` in `test/perf.js`) are set at roughly
+2.5 times observed median and at least 1.5 times observed slowest on the recorded reference machine (Ryzen 9 7900X,
+Linux, Node v22.23.5, Chrome 158.0.8127.88): `parseBook` (350 ms median / 500 ms max), `parseLongChapter` (35 / 50),
+`firstPreviewHtml` (5 / 10), `binderBuild` (350 / 500), `wholeBookSearch` (15 / 25), `sceneMove` (450 / 600),
+`browserFirstPreview` (75 / 120), `browserKeystrokeRedraw` (30 / 50), `browserSave` (30 / 60), and
+`browserSceneMove` (1,300 / 1,800).
+
+**Consequences:** Performance regressions above the noise margin fail `npm run test:perf`. Changing hardware or target
+platform requires recording fresh reference runs before revising budgets.
+
+## D-044 Pure chapter-to-XHTML conversion escapes all writer text  (2026-11-28, status: accepted)
+
+**Decision:** `src/prose-xhtml.js` converts parsed chapters (`Prose.parseChapter`) into EPUB 3.3 XHTML 1.1+XML
+documents (`<section epub:type="chapter">`), mapping chapter titles (`<h1>`), `<h2>`–`<h6>` headings, paragraphs,
+blockquotes, `<strong>`/`<em>` emphasis, `<hr/>` scene breaks, and numbered Scribe-compatible footnotes
+(`<a epub:type="noteref">` and `<aside epub:type="footnote">`). All writer text and attributes pass through illegal
+XML 1.0 control-character stripping and `XmlAst` escaping; `[[note]]`, `/* boneyard */`, and `= synopsis` blocks are
+omitted, and raw HTML never passes through.
+
+**Consequences:** Every generated chapter is well-formed XML and satisfies `Xhtml.check` before packaging. `P3-02`
+verifies footnote conventions against Plainchant Scribe.
+
+## D-045 One-way EPUB 3.3 handoff targets Scribe v0.2.0 endnotes and tracks staleness  (2026-11-28, status: accepted)
+
+**Decision:** `EpubHandoff.build` (`src/epub-handoff.js`) assembles EPUB 3.3 handoff packages from `book.txt` and
+ordered chapters, reusing `BookTemplate`, `BookExport`, and `Zip` from Scribe commit
+`e2b22186a481afb6b0180d0883ce21d393ae7352`. Book-wide footnotes export as endnotes in `OEBPS/text/notes.xhtml` with
+`<a epub:type="noteref" role="doc-noteref" class="noteref">` references targeting `#endnote-N` with `id="endref-N"` (without
+a `<sup>` wrapper, matching Scribe `BookNotes` at `d867df4c3edc1a5006686704e995df2c1eea9af4`). Scribe preserves
+metadata, parts, chapter order, headings, `<hr/>` scene breaks, emphasis, quotes, and endnote backlinks on
+re-export. `src/app/book-handoff-ui.js` records each handoff in IndexedDB `handoffs` with a SHA-256 fingerprint of
+`book.txt` and ordered chapters, marking later edits stale without merging Scribe changes back.
+
+**Consequences:** Export-blocking diagnostics refuse handoff before writing a package or recording a handoff entry.
+`test/scribe-compat.js` (`npm run test:scribe`) verifies Scribe import and re-export read-only whenever the sibling
+repository is present.
+
+## D-046 Printable word counts use Unicode letter-number runs with internal apostrophes and hyphens  (2026-11-28, status: accepted)
+
+**Decision:** `src/stats.js` defines the v0.1 word boundary rule as
+`[\p{L}\p{N}]+(?:['\u2019-][\p{L}\p{N}]+)*`, counting contiguous Unicode letter or number runs that may contain
+internal apostrophes (`'` or `\u2019`) or single hyphens (`-`). Em-dashes, double hyphens, and standalone punctuation
+split or count as zero. Chapter, scene, selection, and book counts read only printable `text` inline nodes inside
+titles, headings, paragraphs, and quotes; `[[note]]`, `/* boneyard */`, `= synopsis`, `* * *`, and `[^label]`
+markers are excluded, while valid footnote definition words are reported separately as `footnoteWords`.
+
+**Consequences:** `chapter.words === chapter.titleWords + sum(scene.words)` holds as an invariant. Unlisted `.md`
+files and `research/` are excluded from book counts.
+
+## D-047 Book and chapter targets plus bounded daily history live in IndexedDB without blocking edits  (2026-11-28, status: accepted)
+
+**Decision:** `src/stats.js` defines optional book targets (`bookTarget` up to 10,000,000 words), per-chapter targets
+(`chapterTargets[path]`, up to 2,000 entries), and daily history (`daily[YYYY-MM-DD]` recording `startWords`,
+`endWords`, and `netWords`, bounded to the most recent 730 days to stay well under `StoreSchema.MAX_AUXILIARY_JSON`).
+`Stats.computeStreak` counts consecutive UTC calendar days with positive `netWords` ending today, or ending yesterday
+when today has no positive progress yet. `src/app/book-stats-ui.js` loads and persists target records in IndexedDB
+`targets` via `Store.loadTarget` and `Store.putTarget`, catching all errors locally so failure to load or save
+statistics never blocks opening, editing, or saving the manuscript.
+
+**Consequences:** Corrupt or legacy target records normalize safely without triggering database `recovery-required`.
+The Targets dialog (`#book-targets-modal`) and Help modal document that moving only the book folder leaves targets
+and daily history behind in local IndexedDB (`D-007`).
+
+## D-048 Multi-file book versions use tiered retention, scene-aware comparison, and disk-guarded restore  (2026-11-28, status: accepted)
+
+**Decision:** `src/book-versions.js` adapts book versioning to multi-file snapshots in IndexedDB `bookVersions` and
+`bookVersionFiles`. Manual snapshots and pre-restore safety snapshots carry non-empty `name` strings and are never
+pruned; automatic unnamed snapshots are taken at most once every 10 minutes when the book revision advances and are
+pruned with tiered retention (all within 1 hour, 1 per hour within 24 hours, 1 per day within 30 days, 1 per 30-day
+bucket beyond 30 days, capped at 100 automatic versions). `BookVersions.compareBooks` and `compareChapterScenes`
+match scenes by exact body text (ignoring leading `* * *` delimiter changes across moves), identical synopsis, and
+token similarity, producing bounded line diffs. `src/app/book-versions-ui.js` previews every affected file before
+restore, creates a named `'Before restore (...)'` safety snapshot of the replaced state, applies the restore as one
+prepared, applied, and finalized `bookIntents` transaction under the book's Web Lock, and blocks restore if a linked
+desktop folder has pending recovery or newer disk changes (`Gate 4`).
+
+**Consequences:** Restoring a version cannot silently overwrite a newer disk change, and legacy v2 `versions` /
+`src/versions.js` remain isolated to compatibility projects until `P5-08`.
+
+## D-049 Narration estimates use printable prose words with a 150 WPM default  (2026-11-28, status: accepted)
+
+**Decision:** `src/narration.js` computes prose narration estimates from `Stats` printable word counts at a default
+reading rate of `150` words per minute (`MIN_WPM = 80`, `MAX_WPM = 400`). The user's reading-rate setting persists
+in `localStorage` under `plainchant_prose_settings` (`narrationWpm`) via `src/app/settings.js`, and is editable in
+both `#book-targets-modal` and `#settings-modal`.
+
+**Consequences:** Estimates update live in the word-count bar and Targets/Narration dialog for book, chapter, and
+active scene counts without ever writing to `book.txt` or chapter `.md` source files.
+
+## D-050 Combined Markdown export omits private marks unless explicitly opted in  (2026-11-28, status: accepted)
+
+**Decision:** `src/markdown-export.js` builds a single combined `.md` manuscript from `book.txt` metadata (safely
+JSON-quoted in YAML front matter), ordered part headings (`# Part`), and ordered `.md` chapters. Author notes
+(`[[...]]`), scene synopses (`= ...`), and boneyards (`/* ... */`) are stripped by default and included only when
+explicitly checked in `#book-export-modal` (`src/app/book-export-ui.js`), which resets all three checkboxes to
+unchecked each time it opens. Valid per-chapter footnotes are sequentially renumbered across the manuscript so local
+`[^1]` labels do not collide.
+
+**Consequences:** Unlisted `.md` files and `research/` stay excluded, blocking diagnostics refuse export, and
+neither the IndexedDB working copy nor any linked book folder is modified.
+
+## D-051 Minimal OOXML .docx export uses existing XmlAst and Zip with hostile-input and LibreOffice verification  (2026-11-28, status: accepted)
+
+**Decision:** `src/docx-export.js` exports a double-spaced `.docx` manuscript for editors and agents using only
+`Prose`, `XmlAst`, and `Zip` with no new dependencies. The selected minimal OOXML scope emits `[Content_Types].xml`,
+`_rels/.rels`, `docProps/core.xml`, `word/_rels/document.xml.rels`, `word/styles.xml`, `word/document.xml`, and
+optional `word/footnotes.xml`, supporting title page metadata, part headings, chapters (`Heading1`), headings
+(`Heading2`–`Heading6`), paragraphs, bold/italic runs, `Quote`, `* * *` `SceneBreak`, and sequentially numbered
+footnotes while omitting notes, synopses, boneyards, unlisted chapters, and `research/`.
+
+**Consequences:** Every generated `.docx` is tested as hostile input via `Docx.read` and `XmlAst.parse` and
+compared against LibreOffice headless conversion when `soffice` is present (`test/docx-export.test.js`).
+
+## D-052 Installable offline PWA uses atomic cache migration and zero external hosts  (2026-11-28, status: accepted)
+
+**Context:** `P5-01` completes the installable offline web application for Chromium (`D-013`). A partial or failed
+service-worker update must never delete a working cache or disrupt an open editing session, and no asset may load from
+another host.
+
+**Decision:** `manifest.webmanifest` declares `"id": "./app.html"`, `"scope": "./"`, `"start_url": "./app.html"`,
+`display: "standalone"`, theme colors, and local SVG/PNG icons (`192x192` any, `512x512` any, `512x512` maskable).
+`sw.js` (`CACHE_NAME = 'plainchant-prose-v14'`) checks cache existence before opening `CACHE_NAME`, deletes a
+brand-new partial cache on install failure without touching existing caches, activates by deleting only older
+`plainchant-prose-*` caches, answers network-first with `cache: 'no-cache'`, falls back to `CACHE_NAME` on network
+errors or `5xx` responses, and stores only same-origin basic `200` responses whose normalized URL belongs to `APP_FILES`.
+`src/app/offline.js` registers `sw.js` with `updateViaCache: 'none'`, tracks `offlineUpdateReady` on subsequent
+`controllerchange` events without calling `location.reload()`, and triggers `registration.update()` on `online`.
+
+**Alternatives:** Cache-first app assets or force-reloading on `controllerchange` would serve stale versions or discard
+unsaved in-memory edits. Unconfined caching would mix non-app routes or sibling caches on the same origin.
+
+**Consequences:** `test/structure.test.js` and `test/store-browser.js` verify manifest validity, PNG icon dimensions,
+zero external host requests via CDP `Network`, sibling-safe cache migration, partial-update rollback, non-disruptive
+upgrades, `503` fallback, and full offline Books workflows.
+
+## D-053 Linux Tauri v2 packaging enforces clean staging and narrow ACL allow-lists  (2026-11-29, status: accepted)
+
+**Context:** `P5-02` completes Tauri v2 Linux packaging (`D-013`) while enforcing strict CSP (`D-017`), disabled
+global Tauri object (`withGlobalTauri: false`), and least-privilege native IPC and capability allow-lists.
+
+**Decision:** `src-tauri/build.rs` removes any stale `src-tauri/dist/` before staging `index.html`, `app.html`,
+`manifest.webmanifest`, `sw.js`, `src/`, `fonts/`, and `icons/` so deleted files never leak into bundles.
+`src-tauri/tauri.conf.json` configures Linux bundle targets `["deb", "rpm", "appimage"]`, `Productivity` category,
+descriptions, MIT licence metadata, `linux/plainchant-prose.desktop`, and `512x512` `icons/icon.png`.
+`src-tauri/capabilities/default.json` grants only `core:event:allow-listen` and `core:event:allow-unlisten` to the
+local `"main"` window (used by `ProseNativeFolders.watch()` for `prose-folder-changed`), denying `emit`, `emit_to`,
+and all other core or plugin commands. `save_book_file` shares `validate_archive_payload` with `save_working_copy_zip`
+and returns only the saved filename without leaking absolute filesystem paths.
+
+**Alternatives:** Leaving `src-tauri/dist/` uncleaned risks packaging stale Scribe assets. Leaving `permissions: []`
+would block `plugin:event|listen` for the folder watcher in packaged builds, while `core:event:default` would also
+enable `emit` and `emit_to`.
+
+**Consequences:** `src-tauri/src/main.rs` and `test/structure.test.js` verify the compiled `RuntimeAuthority`
+allow-list, exact 15-command handler list, strict CSP, `withGlobalTauri: false`, embedded assets, and clean `.deb` +
+`desktop-file-validate` packaging. `.rpm` and `.AppImage` bundles remain unbuilt where `rpmbuild` and `appimagetool`
+are absent.
+
+## D-054 Books accessibility baseline separates automated checks from manual assistive-technology proof  (2026-11-29, status: accepted)
+
+**Context:** `P5-03` requires keyboard navigation, focus management, screen-reader naming, reduced-motion support,
+200% zoom reflow, and light/dark theme contrast checks, with manual assistive-technology claims recorded separately
+from automated checks.
+
+**Decision:** `app.html` adds a `.skip-link` to `#bookChapterSurfaces` (`tabindex="-1"`), explicit `aria-label`s on
+`#bookFindCaseBtn` (`"Match case"`), `#bookTargetMeter`, and `#bookChapterTargetMeter`. `src/styles.css` provides
+high-contrast `.skip-link` focus styling, `.modal-overlay :focus-visible` focus rings, `@media (prefers-reduced-motion:
+reduce)` disabling animations/transitions/smooth scrolling, and `min-height: 10rem` on `#bookLibrarySource` under
+`@media (max-width: 650px)` so 200% zoom (`640x450`) keeps the manuscript surface open without overlapping split
+preview. `src/app/dialogs.js` adds visible Books focus fallbacks (`#bookChapterEditor`, `#bookLibrarySource`,
+`#bookHelpBtn`) when a modal's opener becomes hidden. `src/app/book-versions-ui.js` and `src/app/book-corkboard-ui.js`
+assign contextual `aria-label` attributes to repeated row and card action buttons.
+
+**Alternatives:** Relying on default browser focus rings inside modals or generic `"Compare"`/`"Open"` labels leaves
+keyboard and screen-reader users without context. Claiming full screen-reader support from headless AX-tree checks
+alone would overstate automated proof.
+
+**Consequences:** `test/structure.test.js` and `test/store-browser.js` verify skip-link focus, modal Tab/Shift+Tab/Escape
+trapping and restoration, hidden-opener fallback, focus-mode Escape, contextual ARIA naming, CDP `Accessibility.getFullAXTree`
+landmarks, `prefers-reduced-motion: reduce`, `640x450` (200% zoom) and `390x844` reflow, and WCAG AA contrast in
+`light` and `dark` themes. Real Linux screen-reader (Orca/AT-SPI2), physical keyboard-only walkthroughs, OS forced-colors,
+and IME + assistive-technology testing remain unverified manual checks in `docs/TESTING.md` and `docs/HANDOFF.md`.
+
+## D-055 Abuse-case hardening bounds native reads, cleans ENOSPC temps, and consolidates failure tests  (2026-11-29, status: accepted)
+
+**Context:** `P5-04` requires exercising quota exhaustion, corrupt IndexedDB, missing folders, permission revocation,
+disk-full writes, interrupted multi-file saves, hostile Markdown, oversized files, and malicious folder layouts. Auditing
+`src-tauri/src/native_books.rs` against those failure modes uncovered four gaps: `read_confined` opened files without
+`O_NONBLOCK` and read unbounded bytes before checking limits (risking hangs on FIFOs or large allocations on sparse
+files); `collect_research` walked nested directories without a depth bound; `scan()` collapsed removed folders into
+`folder-scan-failed` instead of `folder-missing`; and `ENOSPC` failures during `confined_replace`, `create_file_at`, or
+`persist_recovery` could leave `.prose-write-*` temporary files or orphan `.bak` snapshots behind.
+
+**Decision:** `src-tauri/src/native_books.rs` opens managed files with `O_NONBLOCK`, rejects non-regular entries with
+`folder-entry-unsupported`, checks `metadata.len()` and `file.take(cap + 1)` before allocation, caps `collect_research`
+at `MAX_RESEARCH_DEPTH = 32` (`folder-path-too-deep`), maps `ErrorKind::NotFound` on root `scan()` to `folder-missing`,
+and unlinks partial files, orphan `.bak` backups, and `.prose-write-*` temps when `write_file_bytes` or `sync_dir` fails
+(reporting `folder-disk-full` on `StorageFull` or errno `28`/`122`). `src/app/book-folder-ui.js` maps `folder-missing` and
+`folder-disk-full` directly to user-facing messages. Fault-injected `ENOSPC` tests live under `#[cfg(test)]` in Rust,
+while pure abuse cases (`test/abuse-matrix.test.js`) and Chromium cases (`test/store-browser.js`) cover the remaining
+matrix.
+
+**Alternatives:** Using OS mount namespaces or FUSE to simulate disk exhaustion would depend on container privileges;
+adding a runtime configuration flag for fault injection would expand production attack surface. Keeping fault injection
+scoped to `#[cfg(test)]` keeps production builds clean.
+
+**Consequences:** Deterministic `ENOSPC` fault injection is verified in `cargo test` (`27/27`), pure domain abuse checks
+run in `npm test` (`315/315`), and Chromium quota, corrupt-recovery, interrupted-intent, and hostile-DOM checks run in
+`npm run test:browser` (`70/70`). Real filesystem-mount exhaustion remains environment-dependent.
+
+## D-056 Release-fixture verification matrix records exact tool versions and untested boundaries  (2026-11-29, status: accepted)
+
+**Context:** `P5-05` requires running release fixtures through Chromium, the Linux desktop package, EPUBCheck, Scribe,
+and available reading systems while recording exact versions and naming unsupported or untested platforms (`D-013`).
+
+**Decision:** `test/release-verify.js` (`npm run test:release`) verifies both canonical release fixtures (`novelFixture`
+for *The Salt Road* and `nonfictionFixture` for *Tidal Signals*) end-to-end across:
+1. Pure `EpubHandoff.build`, `MarkdownExport.build`, and `DocxExport.build`.
+2. `EPUBCheck v5.4.0` (under OpenJDK `27.0.1.1`): `0` errors and `0` warnings.
+3. `DAISY Ace 1.4.6` (with `Google Chrome 158.0.8127.88`): `0` critical violations and `0` unexpected HTML/WCAG content
+   issues; the 7–8 recorded notices are OPF `schema:accessibility*` publishing-layer metadata owned by Scribe plus
+   `epub-type-has-matching-role` on generated chapter containers.
+4. Read-only `Plainchant Scribe` (`d867df4c`) import, endnote renumbering, and EPUB re-export (`test/scribe-compat.js`).
+5. `LibreOffice 26.8.3.1` headless `.docx` conversion to text and round-trip `.docx`.
+6. `Calibre 9.19` (`ebook-meta` and `ebook-convert`) metadata, prose, and footnote extraction with zero private leaks.
+7. Live `Google Chrome 158.0.8127.88` `app.html` ZIP import, Reading Preview, in-browser EPUB/DOCX/Markdown exports,
+   exact IndexedDB byte preservation, zero unhandled page exceptions, and zero external host requests.
+8. Linux `x86_64` `.deb` inspection (`Plainchant Prose_0.1.0_amd64.deb`, `5.24 MiB`): ELF binary, `512x512` PNG icon,
+   `desktop-file-validate`, and staged `src-tauri/dist/sw.js` parity.
+
+**Alternatives:** Building `.rpm` or `.AppImage` requires `rpmbuild` and `appimagetool` (absent on this host). Claiming
+full reading-system visual sign-off from `ebook-convert` / `ebook-meta` alone would conflate CLI parsing with GUI
+rendering.
+
+**Consequences:** `D-013` support claims cover Linux `x86_64` `.deb` and Chromium `158.0.8127.88` only. Windows, macOS,
+Firefox, Safari, mobile browsers, `.rpm`, `.AppImage`, interactive WebKitGTK chooser/watcher click-through, interactive
+Calibre `ebook-viewer` GUI inspection, Foliate, Apple Books, Kindle, Kobo, Thorium, and Readium remain explicitly listed
+as unsupported or untested.
+
+## D-057 Retire inherited HTML/CSS/JS Studio workspace with explicit legacy ZIP recovery  (2026-11-29, status: accepted)
+
+**Context:** `P5-08` requires retiring the inherited HTML/CSS/JS workspace, Stage, Inspector, and web-only assets once
+Prose owns its supported book workflows, while preserving an explicit recovery or export path for saved legacy projects
+and keeping shared manuscript and Scribe handoff modules.
+
+**Decision:** Deleted the 28 Studio-only `src/app/*.js` scripts, `src/vendor/prism/`, 10 Studio-only `src/*.js` modules,
+and 4 obsolete Studio tests (`codeshade.test.js`, `hints.test.js`, `projectlink.test.js`, `format.test.js`); removed the
+Prism third-party notice from `LICENSE`; slimmed `app.html`, `src/shortcuts.js`, `src/app/core.js`, `src/app/dialogs.js`,
+`src/app/settings.js`, `src/app/help.js`, `src/app/book-library-ui.js`, and `src/app/main.js`; moved `slugifyTitle` into
+`src/app/core.js`; added `src/app/legacy-recovery-ui.js` to list saved v2 IndexedDB/`localStorage` legacy projects under
+**Legacy projects** and provide explicit **Export ZIP** (`Project.unpack` + `Store.loadAssets` + `Zip.build`), restore,
+and confirmed permanent deletion; and bumped `sw.js` to `plainchant-prose-v15`.
+
+**Alternatives:** Removing v2 `scripts`/`assets` access outright could strand early-test users' Studio projects; retaining
+the live Stage iframe and 28 UI scripts would carry dead attack surface and unmaintained shortcuts into `0.1.0`.
+
+**Consequences:** `app.html` opens directly in the Books workspace (`284/284` Node/oracle tests, `1/1` Books CSP smoke
+in `test/browser.js`, and `70/70` in `test/store-browser.js` including legacy v2 ZIP export + delete verification).
+
+## D-058 Release 0.1.0 readiness, vulnerability reporting, and accepted limitations  (2026-11-29, status: accepted)
+
+**Context:** `P5-07` requires passing earlier gates (or explicit maintainer acceptance of named limitations), confirming
+GitHub private vulnerability reporting (`D-015`), publishing an acknowledgement window, and updating release docs.
+
+**Decision:** On 2026-11-29, the maintainer confirmed that GitHub private vulnerability reporting is enabled (`D-015`),
+selected a **within 7 days** acknowledgement window in `docs/SECURITY.md`, directed `P5-08` to land before `0.1.0`,
+accepted the named untested/manual limitations for `0.1.0` in `docs/CHANGELOG.md` and `docs/HANDOFF.md`, and directed
+agents to prepare all `0.1.0` release files without committing, tagging `v0.1.0`, or pushing.
+
+**Alternatives:** Holding `0.1.0` for `.rpm`/`.AppImage` build hosts or interactive OS screen-reader/GUI reading-system
+sessions would block the initial Linux `.deb` + Chromium release indefinitely.
+
+**Consequences:** All Phase 1–5 gates are complete; `docs/SECURITY.md`, `docs/CHANGELOG.md`, `docs/HANDOFF.md`, and
+`ROADMAP.md` reflect `0.1.0` readiness pending the maintainer's final commit, `v0.1.0` tag, and push.
+
 ## Held tensions
 
 ### T-001 Portable writing history and clean book folders  (2026-11-12, status: resolved by D-007)

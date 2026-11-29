@@ -1,14 +1,8 @@
 let startup = null;
 
 async function start() {
-    fitToViewport();
-    const restored = await restoreLastScript();
-    if (restored) await openLegacyWorkspace();
-    render(false);
-    syncElementState();
-    resetHistory();
-    startSafekeeping();
-    if (!restored) await openBookLibrary('first-launch');
+    await openBookLibrary('first-launch');
+    if (typeof checkLegacyRecoveryNotice === 'function') await checkLegacyRecoveryNotice();
 }
 
 function whenReady() {

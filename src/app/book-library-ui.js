@@ -59,6 +59,8 @@ function showBookSource() {
     showBookChapter(file);
     bookLibrarySource.textContent = file ? file.text : '';
     updateBookPreview();
+    if (typeof refreshBookHandoffStatus === 'function') refreshBookHandoffStatus();
+    if (typeof refreshBookWordCounts === 'function') refreshBookWordCounts();
 }
 
 function showBookSnapshot(snapshot, selectedPath, firstChapter = false) {
@@ -97,6 +99,7 @@ async function loadBookLibrarySelection(db, firstChapter = false) {
     const snapshot = id ? await Store.loadBook(db, id) : null;
     showBookSnapshot(snapshot, null, firstChapter);
     await showBookFolder(db, snapshot && snapshot.book.deletedAt == null ? id : null);
+    if (typeof loadBookTargets === 'function') await loadBookTargets(db, snapshot && snapshot.book.deletedAt == null ? id : null);
     if (id && (!snapshot || snapshot.book.deletedAt != null)) {
         bookLibrarySelect.selectedOptions[0]?.remove();
         return 'This book is no longer available.';
@@ -170,6 +173,10 @@ function updateBookLibraryControls() {
     updateBookEditorControls();
     updateBookFolderControls();
     updateBookBinderHistoryControls();
+    if (typeof updateBookHandoffButton === 'function') updateBookHandoffButton();
+    if (typeof updateBookTargetsButton === 'function') updateBookTargetsButton();
+    if (typeof updateBookVersionsButton === 'function') updateBookVersionsButton();
+    if (typeof updateBookExportButton === 'function') updateBookExportButton();
 }
 
 async function importBookZip(db, file) {
@@ -196,38 +203,25 @@ async function importBookZip(db, file) {
     bookLibrarySelect.value = bookId;
     showBookSnapshot(snapshot);
     await showBookFolder(db, bookId);
+    if (typeof loadBookTargets === 'function') await loadBookTargets(db, bookId);
     return 'Book imported. Select a chapter to edit.';
 }
 
 function isBookWorkspace() {
-    return document.body.dataset.workspace === 'books';
-}
-
-async function openLegacyWorkspace() {
-    if (isBookWorkspace()) {
-        if (bookLibraryBusy) return false;
-        if (bookEditing && !(await runBookLibraryAction('Saving locally…', finishBookEditing))) return false;
-        document.body.dataset.workspace = 'legacy';
-        fitToViewport();
-    }
     return true;
 }
 
 async function openBookLibrary(route) {
-    if (!isBookWorkspace()) {
-        flushSave();
-        document.body.dataset.workspace = 'books';
-    }
+    document.body.dataset.workspace = 'books';
     if (bookEditing && !route) return true;
     const opened = await runBookLibraryAction('Opening books…', async (db) => {
         if (bookEditing) await finishBookEditing();
         return refreshBookLibrary(db, route);
     });
-    if (opened && isBookWorkspace()) (bookEditBtn.hidden ? bookImportBtn : bookEditBtn).focus();
+    if (opened) (bookEditBtn.hidden ? bookImportBtn : bookEditBtn).focus();
     return opened;
 }
 
-document.getElementById('bookLibraryBtn').addEventListener('click', () => openBookLibrary());
 bookImportBtn.addEventListener('click', () => bookImportInput.click());
 bookImportInput.addEventListener('change', () => {
     const file = bookImportInput.files[0];

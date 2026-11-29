@@ -17,19 +17,17 @@ test('structure: app.html loads every file in src/app exactly once, and no file 
 test('structure: the app scripts are loaded after the src/ modules they use, and main.js is last', () => {
     const order = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1]);
     [
-        'src/html-ast.js', 'src/css-ast.js', 'src/code-shade.js', 'src/dom-outline.js',
-        'src/project.js', 'src/editing.js', 'src/suggest.js', 'src/library.js',
-        'src/store-schema.js', 'src/book-recovery.js', 'src/store.js', 'src/versions.js', 'src/filesync.js',
-        'src/book-archive.js', 'src/importing.js',
-        'src/xml-ast.js', 'src/book-template.js', 'src/book.js', 'src/opf-edit.js', 'src/nav.js',
-        'src/book-chapters.js', 'src/book-notes.js', 'src/book-blocks.js', 'src/book-export.js',
-        'src/epub.js', 'src/markdown-import.js', 'src/xhtml.js', 'src/book-lang.js',
-        'src/docx.js', 'src/docx-import.js'
+        'src/project.js', 'src/library.js', 'src/store-schema.js', 'src/book-recovery.js', 'src/store.js',
+        'src/filesync.js', 'src/finding.js', 'src/zip.js', 'src/book-index.js', 'src/splice.js',
+        'src/prose.js', 'src/stats.js', 'src/narration.js', 'src/book-change.js', 'src/book-versions.js',
+        'src/markdown-export.js', 'src/shortcuts.js', 'src/xml-ast.js', 'src/book-template.js', 'src/book.js',
+        'src/book-export.js', 'src/prose-xhtml.js', 'src/epub-handoff.js', 'src/docx-export.js',
+        'src/epub.js', 'src/book-archive.js', 'src/docx.js'
     ].forEach((m) => {
         assert.ok(order.indexOf(m) !== -1 && order.indexOf(m) < order.indexOf('src/app/core.js'), m + ' must load before the app scripts');
     });
     assert.equal(order[order.length - 1], 'src/app/main.js');
-    assert.equal(order.indexOf('src/app/core.js'), order.indexOf('src/importing.js') + 1, 'core.js must be the first app script');
+    assert.equal(order.indexOf('src/app/core.js'), order.indexOf('src/docx.js') + 1, 'core.js must be the first app script');
 });
 
 test('structure: no inline script has crept into app.html', () => {
@@ -69,10 +67,43 @@ const css = readRoot('src/styles.css');
 const fontUrls = Array.from(css.matchAll(/url\('\.\.\/(fonts\/[^']+)'\)/g)).map((m) => m[1]);
 const manifest = JSON.parse(readRoot('manifest.webmanifest'));
 
-test('offline: the page and the stylesheet load nothing from another site', () => {
+test('offline: the page, home page, stylesheets, manifest, and service worker load nothing from another site', () => {
     assert.ok(!/(?:src|href)="(?:https?:)?\/\//i.test(html), 'app.html links to another site');
     assert.ok(!/url\(\s*['"]?(?:https?:)?\/\//i.test(css), 'styles.css loads something from another site');
     assert.ok(!/@import/.test(css), 'styles.css imports another stylesheet');
+    const home = readRoot('index.html');
+    assert.ok(!/<script[^>]*\ssrc="(?:https?:)?\/\//i.test(home), 'index.html loads an external script');
+    assert.ok(!/<link[^>]*\shref="(?:https?:)?\/\//i.test(home), 'index.html links an external resource');
+    const homeCss = readRoot('src/home.css');
+    assert.ok(!/url\(\s*['"]?(?:https?:)?\/\//i.test(homeCss) && !/@import/.test(homeCss), 'home.css loads nothing from another site');
+    const swText = readRoot('sw.js');
+    assert.ok(!/https?:\/\/|importScripts\s*\(/i.test(swText), 'sw.js references no external host');
+    assert.ok(!/https?:\/\//i.test(readRoot('manifest.webmanifest')), 'manifest.webmanifest references no external host');
+    const offlineScript = readRoot('src/app/offline.js');
+    assert.includes(offlineScript, "updateViaCache: 'none'");
+    assert.ok(!/location\.reload\s*\(/.test(offlineScript), 'offline.js never force-reloads an active editing session');
+});
+
+test('offline: manifest declares identity, scope, display, theme, and valid PNG icon dimensions', () => {
+    assert.equal(manifest.id, './app.html');
+    assert.equal(manifest.scope, './');
+    assert.equal(manifest.start_url, './app.html');
+    assert.equal(manifest.display, 'standalone');
+    assert.ok(manifest.background_color && manifest.theme_color, 'manifest defines theme and background colors');
+    const readPngDimensions = (rel) => {
+        const buf = fs.readFileSync(path.join(root, rel));
+        assert.equal(buf.slice(0, 8).toString('hex'), '89504e470d0a1a0a', rel + ' is not a valid PNG');
+        return buf.readUInt32BE(16) + 'x' + buf.readUInt32BE(20);
+    };
+    const byPurpose = new Map();
+    manifest.icons.forEach((icon) => {
+        assert.ok(fs.existsSync(path.join(root, icon.src)), 'manifest icon missing: ' + icon.src);
+        if (/\.png$/i.test(icon.src)) assert.equal(readPngDimensions(icon.src), icon.sizes, icon.src + ' dimensions match sizes');
+        byPurpose.set(icon.sizes + ':' + icon.purpose, icon.src);
+    });
+    assert.ok(byPurpose.has('192x192:any'), 'manifest includes 192x192 any icon');
+    assert.ok(byPurpose.has('512x512:any'), 'manifest includes 512x512 any icon');
+    assert.ok(byPurpose.has('512x512:maskable'), 'manifest includes 512x512 maskable icon');
 });
 
 test('offline: the service worker keeps a copy of exactly the files the app uses, and all of them exist', () => {
@@ -84,85 +115,6 @@ test('offline: the service worker keeps a copy of exactly the files the app uses
     const expected = ['./', 'index.html', 'app.html', 'src/home.css', 'manifest.webmanifest'].concat(pageLinks, scripts, fontUrls, manifest.icons.map((i) => i.src));
     assert.deepEqual(swListed.slice().sort(), Array.from(new Set(expected)).sort());
     swListed.filter((f) => f !== './').forEach((f) => assert.ok(fs.existsSync(path.join(root, f)), f + ' is listed but missing'));
-});
-
-test('structure: link following (Ctrl/Cmd+Click and the Follow Link button) is wired in, and Live JS mode and the Console are gone (P0-04)', () => {
-    assert.includes(html, 'id="propFollowBtn"');
-    assert.ok(listed.indexOf('stage-links.js') > listed.indexOf('stage.js'), 'stage-links.js loads after stage.js');
-    ['id="modeLiveBtn"', 'data-insp="console"', 'id="inspConsolePane"', 'src/app/console-ui.js', 'src/app/stage-live.js'].forEach((needle) => assert.excludes(html, needle));
-    assert.ok(!fs.existsSync(path.join(appDir, 'console-ui.js')) && !fs.existsSync(path.join(appDir, 'stage-live.js')), 'the removed scripts are not on disk');
-    const stage = fs.readFileSync(path.join(appDir, 'stage.js'), 'utf8');
-    ['pc-navigate', 'pc-follow-link'].forEach((type) => assert.includes(stage, type));
-});
-
-test('structure: the Parts tab, Make Part button, and parts scripts are wired in', () => {
-    ['data-insp="parts"', 'id="partsCountBadge"', 'id="inspPartsPane"', 'id="partsList"', 'id="inspPartBtn"'].forEach((needle) => assert.includes(html, needle));
-    const order = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1]);
-    assert.ok(order.indexOf('src/parts.js') > order.indexOf('src/project.js'), 'parts.js loads after project.js');
-    assert.ok(order.indexOf('src/parts.js') < order.indexOf('src/app/core.js'), 'parts.js loads before the app scripts');
-    assert.ok(listed.indexOf('parts-ui.js') > listed.indexOf('inspector-ui.js'), 'parts-ui.js loads after inspector-ui.js');
-});
-
-test('structure: the line-number gutter and find bar are wired in', () => {
-    ['id="editorGutter"', 'id="findBar"', 'id="findInput"', 'id="replaceInput"', 'id="replaceBtn"', 'id="replaceAllBtn"', 'id="findCaseBtn"', 'id="findCount"'].forEach((needle) => assert.includes(html, needle));
-    const order = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1]);
-    assert.ok(order.indexOf('src/finding.js') !== -1 && order.indexOf('src/finding.js') < order.indexOf('src/app/core.js'), 'finding.js loads before the app scripts');
-    assert.ok(listed.indexOf('find.js') > listed.indexOf('shade.js'), 'find.js loads after shade.js');
-});
-
-test('structure: the floating Inspector wraps its header and clips overflow so controls stay inside the window', () => {
-    const rule = (selector) => {
-        const m = css.match(new RegExp('(?:^|\\n)' + selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\{([^}]*)\\}'));
-        assert.ok(m, selector + ' rule is missing');
-        return m[1];
-    };
-    ['.inspector-header', '.inspector-tabs', '.insp-actions', '.inspector-selection-badge'].forEach((sel) => {
-        assert.includes(rule(sel), 'flex-wrap: wrap', sel + ' must wrap');
-    });
-    assert.includes(rule('.inspector-panel.floating'), 'overflow: hidden');
-});
-
-test('structure: the Inspector can dock bottom, top, left, right, or float, with a menu and a side resizer', () => {
-    ['id="canvasBody"', 'id="inspDockBtn"', 'id="dockMenu"', 'id="inspectorResizer"'].forEach((needle) => assert.includes(html, needle));
-    ['bottom', 'top', 'left', 'right', 'float'].forEach((dock) => assert.includes(html, 'data-dock="' + dock + '"'));
-    assert.ok(listed.indexOf('dock-ui.js') > listed.indexOf('panes.js'), 'dock-ui.js loads after panes.js');
-    const settings = readRoot('src/app/settings.js');
-    assert.includes(settings, "inspectorDock: ['bottom', 'top', 'left', 'right', 'float']");
-    ['.canvas-body[data-dock="left"]', '.inspector-panel.dock-top', '.inspector-panel.dock-left', '.inspector-panel.dock-right'].forEach((sel) => assert.includes(css, sel));
-    assert.ok(/\.dock-left \.insp-grid,\s*\.dock-right \.insp-grid \{ grid-template-columns: minmax\(0, 1fr\); \}/.test(css), 'side docks use one column');
-});
-
-test('structure: the Explorer file menu, dirty markers, and explorer-ui.js are wired in', () => {
-    ['id="fileMenu"', 'data-file-cmd="rename"', 'data-file-cmd="duplicate"', 'data-file-cmd="delete"'].forEach((needle) => assert.includes(html, needle));
-    assert.ok(listed.indexOf('explorer-ui.js') > listed.indexOf('typing.js'), 'explorer-ui.js loads after typing.js');
-    const core = readRoot('src/app/core.js');
-    ['refreshDirtyMarks', 'decorateExplorerRow', 'markFilesSaved'].forEach((hook) => assert.includes(core, hook));
-    assert.includes(readRoot('src/app/persistence.js'), 'markFilesSaved(savedCopy)');
-    assert.includes(readRoot('src/app/typing.js'), 'tree: Array.isArray(projectFiles.tree)');
-    assert.includes(css, '.file-tab.dirty .tab-label::after');
-});
-
-test('structure: the Problems tab, links.js, and problems-ui.js are wired in', () => {
-    ['data-insp="problems"', 'id="problemsCountBadge"', 'id="inspProblemsPane"', 'id="problemsList"', 'id="problemsRecheckBtn"'].forEach((needle) => assert.includes(html, needle));
-    const order = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1]);
-    assert.ok(order.indexOf('src/links.js') > order.indexOf('src/project.js') && order.indexOf('src/links.js') < order.indexOf('src/app/core.js'), 'links.js loads after project.js and before the app scripts');
-    assert.ok(listed.indexOf('problems-ui.js') > listed.indexOf('inspector-ui.js'), 'problems-ui.js loads after inspector-ui.js');
-    assert.includes(readRoot('src/app/core.js'), 'scheduleProblemsCheck');
-});
-
-test('structure: the project-wide search scope, results list, and find-project.js are wired in', () => {
-    ['id="findScopeBtn"', 'id="findResults"', 'id="findResultsList"', 'id="findResultsSummary"'].forEach((needle) => assert.includes(html, needle));
-    assert.ok(listed.indexOf('find-project.js') > listed.indexOf('find.js'), 'find-project.js loads after find.js');
-    const find = readRoot('src/app/find.js');
-    ['onFindChanged', 'setFindProject', 'replaceAcrossProject', 'hideFindResults'].forEach((hook) => assert.includes(find, hook));
-});
-
-test('structure: the Export dialog offers a whole-project .zip built by zip.js', () => {
-    ['id="zipExportSection"', 'id="exportZipBtn"'].forEach((needle) => assert.includes(html, needle));
-    const order = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1]);
-    assert.ok(order.indexOf('src/zip.js') !== -1 && order.indexOf('src/zip.js') < order.indexOf('src/app/core.js'), 'zip.js loads before the app scripts');
-    assert.ok(listed.indexOf('zip-ui.js') > listed.indexOf('tauri-files.js'), 'zip-ui.js loads after tauri-files.js (it uses hasTauri)');
-    assert.includes(readRoot('src/app/zip-ui.js'), 'Zip.build');
 });
 
 test('structure: Prose folder sync keeps authority in memory and browser transfer is explicit', () => {
@@ -178,45 +130,6 @@ test('structure: Prose folder sync keeps authority in memory and browser transfe
     assert.includes(sync, 'FileSync.preflight');
 });
 
-test('structure: the Problems filter, hints.js, and the problemsFilter setting are wired in', () => {
-    ['id="problemsFilterBar"', 'data-filter="accessibility"', 'data-filter="markup"'].forEach((needle) => assert.includes(html, needle));
-    const order = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1]);
-    assert.ok(order.indexOf('src/hints.js') !== -1 && order.indexOf('src/hints.js') < order.indexOf('src/importing.js'), 'hints.js loads before importing.js');
-    assert.includes(readRoot('src/app/problems-ui.js'), 'hintChecker.check(entries)', 'the Problems tab runs the hint checker');
-    assert.includes(readRoot('src/app/settings.js'), "problemsFilter: 'all'");
-});
-
-test('structure: the Explorer + Folder button, folder rows, and explorer-move.js are wired in', () => {
-    assert.includes(html, 'id="newFolderBtn"');
-    assert.ok(listed.indexOf('explorer-move.js') > listed.indexOf('asset-ui.js') && listed.indexOf('explorer-move.js') > listed.indexOf('explorer-ui.js'), 'explorer-move.js loads after explorer-ui.js and asset-ui.js');
-    assert.includes(readRoot('src/app/core.js'), 'decorateExplorerDir', 'directory rows are decorated');
-    assert.includes(readRoot('src/app/tauri-files.js'), 'writeBrowserDirEntries', 'the explicit browser export creates empty folders');
-});
-
-test('structure: the Assets modal, Browse button, image library, and asset-ui.js are wired in', () => {
-    ['id="assets-modal"', 'id="assetsBtn"', 'id="assetGrid"', 'id="assetSearch"', 'id="assetAddBtn"', 'id="assetFileInput"', 'id="propSrcBrowseBtn"'].forEach((needle) => assert.includes(html, needle));
-    const order = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1]);
-    assert.ok(order.indexOf('src/imagelib.js') !== -1 && order.indexOf('src/imagelib.js') < order.indexOf('src/app/core.js'), 'imagelib.js loads before the app scripts');
-    assert.ok(listed.indexOf('asset-ui.js') > listed.indexOf('assets.js') && listed.indexOf('asset-ui.js') > listed.indexOf('explorer-ui.js'), 'asset-ui.js loads after assets.js and explorer-ui.js');
-    assert.includes(readRoot('src/app/import.js'), 'addImageFiles');
-    assert.includes(readRoot('src/app/assets.js'), 'function addProjectAsset');
-    assert.includes(readRoot('src/store.js'), 'putAsset: putAsset');
-    assert.includes(html, 'id="cssBgImageBrowseBtn"');
-    assert.includes(html, 'id="cssBgImage"');
-    assert.includes(readRoot('src/app/typing.js'), 'restoreProjectAssets(snap.assets)', 'asset changes are part of undo history');
-    assert.includes(readRoot('src/app/tauri-files.js'), 'encodeProjectAssets', 'the explicit browser export writes added images');
-});
-
-
-test('structure: the Format button, format.js, and the Alt+Shift+F shortcut are wired in', () => {
-    assert.includes(html, 'id="formatBtn"');
-    const order = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1]);
-    assert.ok(order.indexOf('src/format.js') !== -1 && order.indexOf('src/format.js') < order.indexOf('src/app/core.js'), 'format.js loads before the app scripts');
-    assert.ok(listed.indexOf('format-ui.js') !== -1, 'format-ui.js is loaded');
-    const ui = readRoot('src/app/format-ui.js');
-    ['Format.byPath', 'Editing.diffEdit', "e.code === 'KeyF'"].forEach((needle) => assert.includes(ui, needle));
-});
-
 test('structure: the Help guide renders the shortcut cheat sheet from shortcuts.js', () => {
     ['id="shortcutList"', 'id="shortcutsHeading"'].forEach((needle) => assert.includes(html, needle));
     const order = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1]);
@@ -224,37 +137,26 @@ test('structure: the Help guide renders the shortcut cheat sheet from shortcuts.
     assert.includes(readRoot('src/app/help.js'), 'Shortcuts.GROUPS');
 });
 
-test('structure: Explorer folders collapse and an image click opens Assets instead of inserting', () => {
-    const core = readRoot('src/app/core.js');
-    ['explorerCollapsed', 'toggleExplorerDir', 'expandExplorerTo', 'aria-expanded'].forEach((needle) => assert.includes(core, needle));
-    assert.ok(!core.includes("'Inserted <img> for '"), 'the Explorer no longer inserts an image when it is clicked');
-    assert.includes(core, 'openAssetManager();');
-    assert.includes(readRoot('src/app/explorer-move.js'), 'expandExplorerTo');
-});
+test('structure: inherited Studio workspace, Stage, Inspector, and Prism are retired with explicit legacy ZIP recovery (P5-08)', () => {
+    ['stageFrame', 'inspectorPanel', 'fileExplorer', 'id="versions-modal"', 'id="assets-modal"', 'id="export-modal"',
+        'fileMenu', 'dockMenu', 'contextMenu', 'src/vendor/prism', 'src/app/stage.js', 'src/app/inspector-ui.js',
+        'src/code-shade.js'].forEach((retired) => assert.excludes(html, retired, 'retired Studio artifact in app.html: ' + retired));
 
-test('structure: the File and Edit menus hold the moved toolbar buttons and menus.js drives them', () => {
-    ['id="fileMenuBtn"', 'id="editMenuBtn"', 'id="fileMenuPanel"', 'id="editMenuPanel"'].forEach((needle) => assert.includes(html, needle));
-    const panel = (id) => html.slice(html.indexOf('id="' + id + '"'), html.indexOf('class="menu-wrap"', html.indexOf('id="' + id + '"')) === -1 ? html.indexOf('class="insert-dropdown-wrap"') : html.indexOf('class="menu-wrap"', html.indexOf('id="' + id + '"')));
-    ['newBtn', 'libraryBtn', 'folderBtn', 'exportBtn'].forEach((id) => assert.includes(panel('fileMenuPanel'), 'id="' + id + '"'));
-    ['undoBtn', 'redoBtn', 'copyBtn', 'formatBtn', 'menuFindBtn', 'menuReplaceBtn', 'menuFindProjectBtn'].forEach((id) => assert.includes(panel('editMenuPanel'), 'id="' + id + '"'));
-    const strip = html.slice(html.indexOf('class="tab-strip"'), html.indexOf('id="file-bar"'));
-    assert.ok(!strip.includes('formatBtn'), 'the Format button is not in the tab strip');
-    assert.ok(listed.indexOf('menus.js') > listed.indexOf('typing.js') && listed.indexOf('menus.js') > listed.indexOf('find.js'), 'menus.js loads after typing.js and find.js');
-});
+    [
+        'src/app/stage.js', 'src/app/inspector-ui.js', 'src/app/explorer-ui.js', 'src/app/panes.js',
+        'src/app/persistence.js', 'src/app/library-ui.js', 'src/app/layout.js', 'src/app/menus.js',
+        'src/vendor/prism/prism.js', 'src/code-shade.js', 'src/dom-outline.js', 'src/parts.js',
+        'src/links.js', 'src/imagelib.js', 'src/hints.js', 'src/projectlink.js', 'src/format.js', 'src/importing.js'
+    ].forEach((rel) => assert.ok(!fs.existsSync(path.join(root, rel)), 'retired file still exists: ' + rel));
 
-test('structure: Open file / Open folder / Open project, saved folder links, and Reload from disk are wired in', () => {
-    ['id="openFileBtn"', 'id="folderBtn"', 'id="libraryBtn"', 'id="fileReloadBtn"'].forEach((needle) => assert.includes(html, needle));
-    const panel = html.slice(html.indexOf('id="fileMenuPanel"'), html.indexOf('</div>', html.indexOf('id="fileMenuPanel"')));
-    ['openFileBtn', 'folderBtn', 'libraryBtn'].forEach((id) => assert.includes(panel, 'id="' + id + '"'));
-    const order = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1]);
-    assert.ok(order.indexOf('src/projectlink.js') !== -1 && order.indexOf('src/projectlink.js') < order.indexOf('src/app/core.js'), 'projectlink.js loads before the app scripts');
-    assert.ok(listed.indexOf('project-links.js') > listed.indexOf('tauri-files.js'), 'project-links.js loads after tauri-files.js');
-    const tauri = readRoot('src/app/tauri-files.js');
-    ['folderOwner', 'openExistingFolderProject', 'adoptExportFolder', 'markLinkSynced', 'detachProjectFolder'].forEach((needle) => assert.includes(tauri, needle));
-    assert.includes(readRoot('src/app/persistence.js'), 'Store.loadLinks');
-    assert.includes(readRoot('src/app/persistence.js'), 'restoreProjectLink');
-    assert.excludes(readRoot('src-tauri/src/main.rs'), 'use_project_folder');
-    assert.excludes(readRoot('src/app/project-links.js'), "tauriInvoke('use_project_folder'");
+    assert.includes(html, '<script src="src/app/legacy-recovery-ui.js"></script>');
+    assert.includes(readRoot('sw.js'), "'src/app/legacy-recovery-ui.js'");
+    const recovery = readRoot('src/app/legacy-recovery-ui.js');
+    ['bookLegacyBtn', 'Export ZIP', 'Zip.build', 'Project.unpack', 'Store.loadAssets'].forEach((needle) => {
+        assert.includes(recovery, needle);
+    });
+    assert.includes(html, 'id="bookSettingsBtn"');
+    assert.includes(readRoot('src/app/settings.js'), 'bookSettingsBtn');
 });
 
 test('desktop: book folders use opaque dialog authority, confined commands, and retained recovery (P1-07)', () => {
@@ -291,27 +193,6 @@ test('structure: the home page is a self-contained how-to whose links and anchor
     assert.ok(!/url\(\s*['"]?(?:https?:)?\/\//i.test(homeCss) && !/@import/.test(homeCss), 'home.css loads nothing from another site');
 });
 
-test('structure: the syntax colour layer is emptied when the language changes or the layer and its keys disagree', () => {
-    const shade = readRoot('src/app/shade.js');
-    assert.includes(shade, "if (shadeLang !== activeTab) {\n            shadeLayer.textContent = '';");
-    assert.includes(shade, 'shadeLayer.children.length !== shadeKeys.length');
-    assert.ok(!/if \(shadeLang !== activeTab\) shadeKeys = \[\];/.test(shade), 'resetting only the keys leaves the old lines in the layer');
-});
-
-test('structure: Prism is vendored unmodified with its licence, loaded before code-shade.js with auto-highlighting off, and credited in LICENSE', () => {
-    const order = Array.from(html.matchAll(/<script src="([^"]+)"[^>]*><\/script>/g)).map((m) => m[1]);
-    assert.ok(order.indexOf('src/vendor/prism/prism.js') !== -1 && order.indexOf('src/vendor/prism/prism.js') < order.indexOf('src/code-shade.js'), 'prism.js loads before code-shade.js');
-    assert.includes(html, '<script src="src/vendor/prism/prism.js" data-manual></script>');
-    const prism = readRoot('src/vendor/prism/prism.js');
-    ['Prism.languages.markup = {', 'Prism.languages.css = {', 'Prism.languages.javascript = '].forEach((needle) => assert.includes(prism, needle));
-    assert.includes(readRoot('src/vendor/prism/LICENSE'), 'Copyright (c) 2012 Lea Verou');
-    const license = readRoot('LICENSE');
-    ['Prism', 'prismjs.com', 'Lea Verou', 'MIT License'].forEach((needle) => assert.includes(license, needle));
-    const shade = readRoot('src/code-shade.js');
-    assert.includes(shade, 'Prism.tokenize');
-    assert.ok(!/\.highlight\(|highlightElement|innerHTML/.test(shade + readRoot('src/app/shade.js')), 'Prism output is never turned into HTML');
-});
-
 test('structure: Plainchant Prose owns every application, storage, cache, package, and desktop identifier (P0-04)', () => {
     const files = ['app.html', 'index.html', 'manifest.webmanifest', 'sw.js', 'package.json',
         'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'src-tauri/tauri.conf.json', 'src-tauri/src/main.rs',
@@ -328,30 +209,64 @@ test('structure: Plainchant Prose owns every application, storage, cache, packag
     assert.deepEqual([manifest.name, manifest.short_name, pkg.name, conf.productName, conf.identifier],
         ['Plainchant Prose', 'Prose', 'plainchant-prose', 'Plainchant Prose', 'io.plainchant.prose']);
     assert.includes(readRoot('src/store.js'), "'plainchant_prose'");
-    assert.includes(readRoot('sw.js'), "'plainchant-prose-v3'");
+    assert.includes(readRoot('sw.js'), "'plainchant-prose-v15'");
     assert.includes(readRoot('src/app/settings.js'), "'plainchant_prose_settings'");
-    assert.includes(readRoot('src/app/persistence.js'), "'plainchant_prose_emergency'");
+    assert.includes(readRoot('src/app/book-persistence.js'), "'plainchant_prose_books'");
 });
 
-test('desktop: the Prose shell has a strict CSP and uses only Tauri internals (P0-04, D-017)', () => {
+test('desktop: the Prose shell has a strict CSP, Linux bundle metadata, clean staging, and narrow allow-lists (P0-04, P5-02, D-017, D-053)', () => {
     const conf = JSON.parse(readRoot('src-tauri/tauri.conf.json'));
     assert.equal(conf.app.withGlobalTauri, false);
+    assert.ok(!conf.app.security.assetProtocol || !conf.app.security.assetProtocol.enable, 'assetProtocol stays disabled');
+    assert.ok(!conf.app.security.dangerousDisableAssetCspModification, 'asset CSP modification stays disabled');
     const csp = conf.app.security.csp;
     ["default-src 'self'", "script-src 'self' 'nonce-plainchant-prose-stage'", "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob:", "font-src 'self'", "connect-src 'self' ipc: http://ipc.localhost",
         "object-src 'none'", "base-uri 'self'", "form-action 'none'", "frame-src 'self' blob:",
         "frame-ancestors 'none'"].forEach((directive) => assert.includes(csp, directive));
     assert.ok(!/script-src[^;]*unsafe-inline/.test(csp), 'unmarked application scripts cannot run inline');
-    const bridge = readRoot('src/app/tauri-files.js');
-    assert.excludes(bridge, 'window.' + '__TAURI__');
-    assert.includes(bridge, 'window.__TAURI_INTERNALS__');
-    assert.excludes(readRoot('src/app/import.js'), 'window.' + '__TAURI__');
+
+    assert.equal(conf.bundle.active, true);
+    assert.deepEqual(conf.bundle.targets, ['deb', 'rpm', 'appimage']);
+    assert.equal(conf.bundle.category, 'Productivity');
+    assert.ok(conf.bundle.shortDescription && conf.bundle.longDescription, 'Linux bundle descriptions are present');
+    assert.equal(conf.bundle.licenseFile, '../LICENSE');
+    assert.equal(conf.bundle.linux.deb.desktopTemplate, 'linux/plainchant-prose.desktop');
+    assert.equal(conf.bundle.linux.rpm.desktopTemplate, 'linux/plainchant-prose.desktop');
+    assert.ok(fs.existsSync(path.join(root, 'src-tauri', 'linux', 'plainchant-prose.desktop')), 'desktop template exists');
+    const iconBuf = fs.readFileSync(path.join(root, 'src-tauri', 'icons', 'icon.png'));
+    assert.equal(iconBuf.slice(0, 8).toString('hex'), '89504e470d0a1a0a', 'Tauri icon is a valid PNG');
+    assert.equal(iconBuf.readUInt32BE(16) + 'x' + iconBuf.readUInt32BE(20), '512x512', 'Tauri icon is 512x512');
+    assert.includes(readRoot('src-tauri/build.rs'), 'remove_dir_all(&dist)');
+
+    const cap = JSON.parse(readRoot('src-tauri/capabilities/default.json'));
+    assert.deepEqual(cap.windows, ['main']);
+    assert.equal(cap.remote, undefined);
+    assert.deepEqual(cap.permissions, ['core:event:allow-listen', 'core:event:allow-unlisten']);
+
+    const mainRs = readRoot('src-tauri/src/main.rs');
+    const handlerMatch = mainRs.match(/tauri::generate_handler!\[([\s\S]*?)\]/);
+    assert.ok(handlerMatch, 'tauri::generate_handler! list is present');
+    const commands = handlerMatch[1].split(',').map((s) => s.trim()).filter(Boolean).sort();
+    assert.deepEqual(commands, [
+        'delete_book_entry', 'finalize_book_operations', 'move_book_entry', 'read_book_entry',
+        'release_book_folder', 'resolve_book_recovery', 'review_book_recovery', 'rollback_book_operations',
+        'save_book_file', 'save_working_copy_zip', 'scan_book_folder', 'select_book_folder',
+        'start_book_folder_watch', 'stop_book_folder_watch', 'write_book_entry'
+    ]);
+
+    const walkJs = (dir) => fs.readdirSync(path.join(root, dir), { withFileTypes: true })
+        .flatMap((e) => (e.isDirectory() ? walkJs(path.join(dir, e.name)) : [path.join(dir, e.name)]))
+        .filter((f) => f.endsWith('.js'));
+    walkJs('src').forEach((f) => assert.excludes(readRoot(f), '__TAURI__', f + ' must not access window.__TAURI__'));
+    const bridge = readRoot('src/app/tauri-book-folder.js');
+    assert.includes(bridge, '__TAURI_INTERNALS__');
     assert.includes(readRoot('src/project.js'), 'id="pc-bridge-script" nonce="plainchant-prose-stage"');
 });
 
 // Runs sw.js in a sandbox with fake caches and network. The harness is synchronous, so promises are a synchronous
 // stand-in that can also reject.
-function runServiceWorker(network) {
+function runServiceWorker(network, opts = {}) {
     const settle = (ok, value) => ({
         then(onOk, onBad) {
             const f = ok ? onOk : onBad;
@@ -361,60 +276,137 @@ function runServiceWorker(network) {
         catch(onBad) { return this.then(null, onBad); }
     });
     const lift = (v) => (v && typeof v.then === 'function' ? v : settle(true, v));
-    const Sync = { resolve: lift, reject: (e) => settle(false, e), all: (list) => { const out = []; list.forEach((p, i) => lift(p).then((v) => { out[i] = v; })); return lift(out); } };
+    const Sync = {
+        resolve: lift,
+        reject: (e) => settle(false, e),
+        all: (list) => {
+            const out = [];
+            for (let i = 0; i < list.length; i++) {
+                let err = null, failed = false;
+                lift(list[i]).then((v) => { out[i] = v; }, (e) => { failed = true; err = e; });
+                if (failed) return settle(false, err);
+            }
+            return lift(out);
+        }
+    };
     const handlers = {}, opened = [], fetched = [], added = [];
+    let skipWaitingCalls = 0;
     const origin = 'http://localhost:8081';
-    const store = { 'plainchant-prose-v1': {}, 'plainchant-prose-v2': {}, 'plainchant-prose-v3': { [origin + '/app.html']: 'cached app' }, 'plainchant-web-v1': { [origin + '/app.html']: 'web app', [origin + '/missing.js']: 'web file' }, 'other-app': {} };
+    const store = opts.preExisting ? Object.assign({}, opts.preExisting) : {
+        'plainchant-prose-v1': {}, 'plainchant-prose-v2': {}, 'plainchant-prose-v3': {}, 'plainchant-prose-v4': {},
+        'plainchant-prose-v5': {}, 'plainchant-prose-v6': {}, 'plainchant-prose-v7': {}, 'plainchant-prose-v8': {},
+        'plainchant-prose-v9': {}, 'plainchant-prose-v10': {}, 'plainchant-prose-v11': {}, 'plainchant-prose-v12': {},
+        'plainchant-prose-v13': {},
+        'plainchant-prose-v15': { [origin + '/app.html']: 'cached app' },
+        'plainchant-web-v1': { [origin + '/app.html']: 'web app', [origin + '/missing.js']: 'web file' },
+        'other-app': {}
+    };
     const caches = {
         keys: () => Sync.resolve(Object.keys(store)),
         delete: (k) => { delete store[k]; return Sync.resolve(true); },
         open: (k) => {
             opened.push(k);
             store[k] = store[k] || {};
-            return Sync.resolve({ match: (key) => Sync.resolve(store[k][key]), put: (key, res) => { store[k][key] = res; return Sync.resolve(); }, addAll: (reqs) => { added.push.apply(added, reqs); return Sync.resolve(); } });
+            return Sync.resolve({
+                match: (key) => Sync.resolve(store[k][key]),
+                put: (key, res) => { store[k][key] = res; return Sync.resolve(); },
+                addAll: (reqs) => {
+                    if (opts.failAddAll) return Sync.reject(new Error('partial install failure'));
+                    added.push.apply(added, reqs);
+                    return Sync.resolve();
+                }
+            });
         },
         match: () => { throw new Error('caches.match searches every app\'s cache on the origin'); }
     };
-    function Request(url, init) { this.url = url; this.cache = init && init.cache; }
+    function Request(url, init) { this.url = url; this.cache = init && init.cache; this.credentials = init && init.credentials; }
     const Response = { error: () => 'network error' };
     const fetch = (url, init) => { fetched.push([url, init]); return network(url); };
-    const self = { location: { origin: origin }, addEventListener: (type, fn) => { handlers[type] = fn; }, skipWaiting: () => {}, clients: { claim: () => Sync.resolve() } };
+    const self = {
+        location: { origin: origin, href: origin + '/sw.js' },
+        addEventListener: (type, fn) => { handlers[type] = fn; },
+        skipWaiting: () => { skipWaitingCalls += 1; },
+        clients: { claim: () => Sync.resolve() }
+    };
     vm.runInNewContext(readRoot('sw.js'), { self: self, caches: caches, fetch: fetch, Request: Request, Response: Response, URL: URL, Promise: Sync });
     const get = (url, method) => {
         let answer, intercepted = false;
         handlers.fetch({ request: { method: method || 'GET', url: url }, respondWith: (p) => { intercepted = true; p.then((v) => { answer = v; }); } });
         return { answer: answer, intercepted: intercepted };
     };
-    return { handlers: handlers, store: store, opened: opened, fetched: fetched, added: added, get: get, origin: origin, Sync: Sync };
+    const install = () => {
+        let outcome = { settled: false, rejected: false };
+        handlers.install({
+            waitUntil: (p) => p.then(() => { outcome.settled = true; }, () => { outcome.rejected = true; })
+        });
+        return outcome;
+    };
+    return {
+        handlers: handlers, store: store, opened: opened, fetched: fetched, added: added,
+        get: get, install: install, origin: origin, Sync: Sync,
+        getSkipWaitingCalls: () => skipWaitingCalls
+    };
 }
 
 test('offline: the service worker touches only Prose\'s own caches, so an app on the same origin keeps its cache', () => {
     const sw = runServiceWorker((url) => { throw new Error('no network in this test: ' + url); });
     sw.handlers.activate({ waitUntil: () => {} });
-    assert.deepEqual(Object.keys(sw.store).sort(), ['other-app', 'plainchant-prose-v3', 'plainchant-web-v1'], 'only an old Prose cache is deleted');
+    assert.deepEqual(Object.keys(sw.store).sort(), ['other-app', 'plainchant-prose-v15', 'plainchant-web-v1'], 'only an old Prose cache is deleted');
     const offline = runServiceWorker(() => offline.Sync.reject(new Error('offline')));
     assert.equal(offline.get(offline.origin + '/missing.js').answer, 'network error', 'a miss offline is not answered from another app\'s cache');
-    assert.ok(offline.opened.every((k) => k === 'plainchant-prose-v3'), offline.opened.join());
+    assert.ok(offline.opened.every((k) => k === 'plainchant-prose-v15'), offline.opened.join());
 });
 
-test('offline: app files come from the network first and refresh the cache, so an update shows on the next load', () => {
-    const fresh = { ok: true, body: 'new app', clone: () => ({ ok: true, body: 'new app (copy)' }) };
-    const sw = runServiceWorker((url) => sw.Sync.resolve(/missing/.test(url) ? { ok: false, status: 404, clone: () => { throw new Error('a failed response is not stored'); } } : fresh));
+test('offline: failed or partial install cleans up only a brand-new cache and leaves existing caches intact', () => {
+    const freshFail = runServiceWorker(() => freshFail.Sync.reject(new Error('offline')), {
+        failAddAll: true,
+        preExisting: { 'plainchant-prose-v13': { 'http://localhost:8081/app.html': 'old app' }, 'plainchant-web-v1': { 'http://localhost:8081/app.html': 'web app' } }
+    });
+    const out = freshFail.install();
+    assert.equal(out.rejected, true, 'partial install rejects');
+    assert.equal(freshFail.getSkipWaitingCalls(), 0, 'failed install never calls skipWaiting');
+    assert.deepEqual(Object.keys(freshFail.store).sort(), ['plainchant-prose-v13', 'plainchant-web-v1'], 'incomplete new cache is removed while old and sibling caches remain');
+
+    const existingFail = runServiceWorker(() => existingFail.Sync.reject(new Error('offline')), {
+        failAddAll: true,
+        preExisting: { 'plainchant-prose-v15': { 'http://localhost:8081/app.html': 'active app' } }
+    });
+    assert.equal(existingFail.install().rejected, true);
+    assert.equal(existingFail.store['plainchant-prose-v15']['http://localhost:8081/app.html'], 'active app', 'an existing cache is never deleted if addAll fails');
+});
+
+test('offline: app files come from the network first, refresh the cache, fall back on 5xx, and ignore non-app or foreign responses', () => {
+    const fresh = { ok: true, status: 200, type: 'basic', url: 'http://localhost:8081/app.html', body: 'new app', clone: () => ({ ok: true, body: 'new app (copy)' }) };
+    const extra = { ok: true, status: 200, type: 'basic', url: 'http://localhost:8081/extra.json', body: 'extra', clone: () => ({ ok: true, body: 'extra (copy)' }) };
+    const opaque = { ok: true, status: 200, type: 'opaque', url: 'https://cdn.example/app.html', body: 'foreign', clone: () => ({ body: 'bad' }) };
+    const sw = runServiceWorker((url) => {
+        if (/missing/.test(url)) return sw.Sync.resolve({ ok: false, status: 404, clone: () => { throw new Error('404 is not stored'); } });
+        if (/outage/.test(url)) return sw.Sync.resolve({ ok: false, status: 503, clone: () => { throw new Error('503 is not stored'); } });
+        if (/extra/.test(url)) return sw.Sync.resolve(extra);
+        if (/foreign/.test(url)) return sw.Sync.resolve(opaque);
+        return sw.Sync.resolve(fresh);
+    });
     const r = sw.get(sw.origin + '/app.html?fresh=2#top');
     assert.ok(r.intercepted);
     assert.equal(r.answer, fresh, 'online, the network answers even though a cached copy exists');
     assert.deepEqual(sw.fetched[0], [sw.origin + '/app.html?fresh=2#top', { cache: 'no-cache', credentials: 'same-origin' }], 'revalidated past the browser\'s HTTP cache');
-    assert.deepEqual(sw.store['plainchant-prose-v3'][sw.origin + '/app.html'], { ok: true, body: 'new app (copy)' }, 'the stored copy is refreshed, keyed without the query');
+    assert.deepEqual(sw.store['plainchant-prose-v15'][sw.origin + '/app.html'], { ok: true, body: 'new app (copy)' }, 'the stored copy is refreshed, keyed without the query');
     assert.equal(sw.store['plainchant-web-v1'][sw.origin + '/app.html'], 'web app', 'another app\'s cache is untouched');
     assert.equal(sw.get(sw.origin + '/missing.js').answer.status, 404, 'a 404 passes through');
-    assert.equal(sw.store['plainchant-prose-v3'][sw.origin + '/missing.js'], undefined);
+    assert.equal(sw.store['plainchant-prose-v15'][sw.origin + '/missing.js'], undefined);
+    sw.store['plainchant-prose-v15'][sw.origin + '/outage'] = 'cached outage fallback';
+    assert.equal(sw.get(sw.origin + '/outage').answer, 'cached outage fallback', 'a 503 falls back to the cached copy when present');
+    assert.equal(sw.get(sw.origin + '/extra.json').answer, extra, 'non-app URLs pass through');
+    assert.equal(sw.store['plainchant-prose-v15'][sw.origin + '/extra.json'], undefined, 'non-app URLs are not stored in Prose cache');
+    assert.equal(sw.get(sw.origin + '/foreign').answer, opaque, 'opaque or redirected foreign responses pass through');
+    assert.equal(sw.store['plainchant-prose-v15'][sw.origin + '/foreign'], undefined, 'opaque responses are never stored in Prose cache');
     assert.equal(sw.get('https://fonts.example.org/a.woff2').intercepted, false, 'other origins are not handled');
     assert.equal(sw.get(sw.origin + '/app.html', 'POST').intercepted, false);
     const offline = runServiceWorker(() => offline.Sync.reject(new Error('offline')));
     assert.equal(offline.get(offline.origin + '/app.html?x=1').answer, 'cached app', 'offline, the stored copy answers');
-    offline.handlers.install({ waitUntil: () => {} });
+    assert.equal(offline.install().settled, true);
     assert.equal(offline.added.length, (readRoot('sw.js').match(/^    '[^']+',?$/gm) || []).length, 'install stores every app file');
-    assert.ok(offline.added.every((req) => req.cache === 'reload'), 'install skips the browser\'s HTTP cache');
+    assert.ok(offline.added.every((req) => req.cache === 'reload' && req.credentials === 'same-origin'), 'install skips HTTP cache with same-origin credentials');
 });
 
 test('offline: the dev server port is not Plainchant Web\'s 8080, so the two apps never share an origin', () => {
@@ -425,9 +417,8 @@ test('offline: the dev server port is not Plainchant Web\'s 8080, so the two app
 test('structure: the features Prose does not use are gone: flex/grid handles, breakpoints, pseudo-state bar, Insert palette, Live JS, Console (P0-04)', () => {
     ['src/layout.js', 'src/app/stage-layout.js', 'src/app/layout-ui.js', 'src/app/css-media.js', 'src/app/css-states.js', 'src/app/insert-drag.js', 'src/app/console-ui.js', 'src/app/stage-live.js'].forEach((f) => assert.ok(!fs.existsSync(path.join(root, f)), f + ' should have been removed'));
     ['id="cssLayoutGroup"', 'id="cssMediaBar"', 'id="cssStateBar"', 'id="insertMenuBtn"', 'id="ctxInsertTrigger"', 'id="modeLiveBtn"', 'id="consoleList"'].forEach((needle) => assert.excludes(html, needle));
-    const code = ['src/app/stage.js', 'src/app/typing.js', 'src/app/inspector-ui.js', 'src/project.js', 'src/editing.js', 'src/css-ast.js', 'src/dom-outline.js'].map(readRoot).join('\n');
+    const code = ['src/project.js', 'src/editing.js', 'src/css-ast.js'].map(readRoot).join('\n');
     ['buildLayoutBridgeScript', 'insertSnippet', 'setInsertMenuOpen', 'buildLiveBridgeScript', 'consoleBridge', 'forceStates', 'withState', 'MEDIA_PRESETS', 'dropPlacement', 'SNIPPETS', 'liveJs'].forEach((needle) => assert.excludes(code, needle));
-    assert.includes(html, 'data-insp="parts"');
 });
 
 
@@ -463,11 +454,60 @@ test('structure: Scribe-only publication surfaces and native boundaries stay rem
         '.a11y-set', '.preview-qr', '.matter-list'].forEach((needle) => assert.excludes(css, needle));
     const conf = JSON.parse(readRoot('src-tauri/tauri.conf.json'));
     assert.ok(!conf.bundle.fileAssociations, 'EPUB file association returned');
-    assert.deepEqual(JSON.parse(readRoot('src-tauri/capabilities/default.json')).permissions, []);
+    assert.deepEqual(JSON.parse(readRoot('src-tauri/capabilities/default.json')).permissions,
+        ['core:event:allow-listen', 'core:event:allow-unlisten']);
     const main = readRoot('src-tauri/src/main.rs');
     ['single_instance', 'save_cover_file', 'epubcheck::', 'preview::', 'open_files::'].forEach((needle) => assert.excludes(main, needle));
     assert.ok(listed.indexOf('book-binder-ui.js') > listed.indexOf('book-preview-ui.js'), 'book-binder-ui.js loads after book-preview-ui.js');
-    ['id="bookBinder"', 'id="bookBinderList"', 'id="bookBinderUndoBtn"', 'id="bookBinderRedoBtn"', 'id="bookBinderStatus"'].forEach((needle) => assert.includes(html, needle));
+    assert.ok(listed.indexOf('book-corkboard-ui.js') > listed.indexOf('book-binder-ui.js'), 'book-corkboard-ui.js loads after book-binder-ui.js');
+    const scripts = Array.from(html.matchAll(/<script src="([^"]+)"><\/script>/g)).map((m) => m[1]);
+    assert.ok(scripts.indexOf('src/prose-xhtml.js') > scripts.indexOf('src/xml-ast.js') &&
+        scripts.indexOf('src/prose-xhtml.js') < scripts.indexOf('src/epub-handoff.js'), 'prose-xhtml.js loads between xml-ast.js and epub-handoff.js');
+    assert.ok(scripts.indexOf('src/epub-handoff.js') > scripts.indexOf('src/prose-xhtml.js') &&
+        scripts.indexOf('src/epub-handoff.js') < scripts.indexOf('src/app/core.js'), 'epub-handoff.js loads before core.js');
+    assert.ok(scripts.indexOf('src/docx-export.js') > scripts.indexOf('src/epub-handoff.js') &&
+        scripts.indexOf('src/docx-export.js') < scripts.indexOf('src/app/core.js'), 'docx-export.js loads between epub-handoff.js and core.js');
+    assert.ok(listed.indexOf('book-find-ui.js') > listed.indexOf('book-corkboard-ui.js'), 'book-find-ui.js loads after book-corkboard-ui.js');
+    assert.ok(scripts.indexOf('src/stats.js') > scripts.indexOf('src/prose.js') &&
+        scripts.indexOf('src/stats.js') < scripts.indexOf('src/app/core.js'), 'stats.js loads between prose.js and core.js');
+    assert.ok(scripts.indexOf('src/narration.js') > scripts.indexOf('src/stats.js') &&
+        scripts.indexOf('src/narration.js') < scripts.indexOf('src/app/core.js'), 'narration.js loads between stats.js and core.js');
+    assert.ok(listed.indexOf('book-handoff-ui.js') > listed.indexOf('book-find-ui.js'), 'book-handoff-ui.js loads after book-find-ui.js');
+    assert.ok(listed.indexOf('book-stats-ui.js') > listed.indexOf('book-handoff-ui.js'), 'book-stats-ui.js loads after book-handoff-ui.js');
+    assert.ok(scripts.indexOf('src/book-versions.js') > scripts.indexOf('src/book-change.js') &&
+        scripts.indexOf('src/book-versions.js') < scripts.indexOf('src/app/core.js'), 'book-versions.js loads between book-change.js and core.js');
+    assert.ok(scripts.indexOf('src/markdown-export.js') > scripts.indexOf('src/book-versions.js') &&
+        scripts.indexOf('src/markdown-export.js') < scripts.indexOf('src/app/core.js'), 'markdown-export.js loads between book-versions.js and core.js');
+    assert.ok(listed.indexOf('book-versions-ui.js') > listed.indexOf('book-folder-ui.js'), 'book-versions-ui.js loads after book-folder-ui.js');
+    assert.ok(listed.indexOf('book-export-ui.js') > listed.indexOf('book-versions-ui.js'), 'book-export-ui.js loads after book-versions-ui.js');
+    ['id="bookBinder"', 'id="bookBinderList"', 'id="bookBinderUndoBtn"', 'id="bookBinderRedoBtn"', 'id="bookBinderStatus"',
+        'id="bookCorkboardBtn"', 'id="bookCorkboard"', 'id="bookCorkboardGroups"', 'id="bookCorkboardUndoBtn"',
+        'id="bookFindBtn"', 'id="bookFindPanel"', 'id="bookFindInput"', 'id="bookReplaceInput"', 'id="bookReplaceAllBtn"',
+        'id="bookHandoffBtn"', 'id="book-handoff-modal"', 'id="bookHandoffExportBtn"', 'id="bookHandoffStatus"',
+        'id="bookWordCounts"', 'id="bookCountSelection"', 'id="bookCountScene"', 'id="bookCountChapter"', 'id="bookCountBook"', 'id="bookCountNarration"',
+        'id="bookTargetsBtn"', 'id="book-targets-modal"', 'id="bookTargetInput"', 'id="bookChapterTargetInput"', 'id="bookTargetsPortabilityNote"',
+        'id="bookNarrationWpmInput"', 'id="bookNarrationBook"', 'id="setNarrationWpm"',
+        'id="bookVersionsBtn"', 'id="book-versions-modal"', 'id="bookVersionForm"', 'id="bookVersionComparePane"', 'id="bookVersionRestorePane"', 'id="bookVersionRestoreConfirmBtn"',
+        'id="bookExportBtn"', 'id="book-export-modal"', 'id="bookExportIncludeNotes"', 'id="bookExportIncludeSynopses"', 'id="bookExportIncludeBoneyards"', 'id="bookExportMarkdownBtn"', 'id="bookExportDocxBtn"'].forEach((needle) => assert.includes(html, needle));
+});
+
+test('accessibility: Books markup and CSS provide skip link, ARIA names, modal focus rings, and reduced-motion rules (P5-03)', () => {
+    assert.includes(html, 'class="skip-link" href="#bookChapterSurfaces"');
+    assert.includes(html, 'id="bookChapterSurfaces" tabindex="-1"');
+    assert.ok(/id="bookFindCaseBtn"[^>]*aria-label="Match case"/.test(html), 'bookFindCaseBtn has explicit aria-label');
+    assert.ok(/id="bookTargetMeter"[^>]*aria-label="Book target progress"/.test(html), 'bookTargetMeter has aria-label');
+    assert.ok(/id="bookChapterTargetMeter"[^>]*aria-label="Chapter target progress"/.test(html), 'bookChapterTargetMeter has aria-label');
+
+    const dialogs = Array.from(html.matchAll(/<div id="[^"]+" class="modal-overlay">([\s\S]*?)role="dialog"[^>]*aria-modal="true"[^>]*aria-labelledby="([^"]+)"/g));
+    assert.ok(dialogs.length >= 10, 'every modal overlay declares role="dialog", aria-modal="true", and aria-labelledby');
+    dialogs.forEach((m) => assert.includes(html, 'id="' + m[2] + '"', 'modal aria-labelledby target exists: ' + m[2]));
+
+    assert.includes(css, '@media (prefers-reduced-motion: reduce)');
+    assert.includes(css, '.modal-overlay :focus-visible');
+    assert.includes(css, '.skip-link');
+    assert.includes(readRoot('src/app/dialogs.js'), "document.getElementById('bookChapterEditor')");
+    assert.includes(readRoot('src/app/book-versions-ui.js'), "compareBtn.setAttribute('aria-label'");
+    assert.includes(readRoot('src/app/book-corkboard-ui.js'), "openBtn.setAttribute('aria-label'");
 });
 
 test('structure: the P0-06 harness targets the trimmed shell and exposes maintained browser and Rust commands', () => {
@@ -483,4 +523,30 @@ test('structure: the P0-06 harness targets the trimmed shell and exposes maintai
         'BookMeta', 'BookA11y', 'BookRoles', 'BookPages', 'BookMatter', 'BookCover', 'BookFonts',
         'BookOrder', 'BookImages', 'BookLayout', 'BookNcx', 'BookCheck', 'EpubcheckReport', 'ExampleBook'
     ].forEach((name) => assert.excludes(retainedTests, name, name + ' returned to the retained test harness'));
+});
+
+test('structure: user help covers source format, backups, conflicts, restore, handoff, and late revisions (P5-06)', () => {
+    const guide = readRoot('docs/USER_GUIDE.md');
+    assert.ok(!guide.includes('\u2014'), 'USER_GUIDE.md contains an em dash');
+    [
+        'book.txt', 'research/', 'Save working copy ZIP', 'Set up sync', 'Review relink',
+        'Write working copy to folder', 'Use folder copy', 'Accept current state',
+        'Preview restore', 'Review recovery', 'Restore saved folder files',
+        'Keep files and finish sync', 'Send to Scribe', 'Sent EPUB is stale'
+    ].forEach((needle) => assert.includes(guide, needle, 'USER_GUIDE.md missing: ' + needle));
+
+    const helpStart = html.indexOf('id="help-modal"');
+    const helpEnd = html.indexOf('id="fileMenu"');
+    const helpSection = html.slice(helpStart, helpEnd);
+    [
+        'Source format', 'Folder backups and working copies', 'Conflict choices',
+        'Restore and interrupted writes', 'Handoff ownership and late revisions',
+        'id="shortcutsHeading"', 'id="shortcutList"', 'id="helpLoadStarter"'
+    ].forEach((needle) => assert.includes(helpSection, needle, 'help-modal missing: ' + needle));
+
+    const home = readRoot('index.html');
+    assert.includes(home, 'href="docs/USER_GUIDE.md"');
+    assert.ok(!/in development/i.test(home), 'index.html still claims implemented features are in development');
+    assert.includes(readRoot('docs/README.md'), 'USER_GUIDE.md');
+    assert.includes(readRoot('README.md'), 'USER_GUIDE.md');
 });

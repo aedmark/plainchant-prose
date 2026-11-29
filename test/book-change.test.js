@@ -25,6 +25,7 @@ test('book-change: binder derives parts, chapters, scenes, unlisted files, and i
     assert.equal(model.items[1].scenes[0].label, 'Opening scene synopsis');
     assert.equal(model.items[1].scenes[1].label, 'Second scene');
     assert.equal(model.items[1].scenes[2].label, 'Scene 3');
+    assert.equal(model.items[1].scenes[0].excerpt, 'First paragraph.');
     assert.deepEqual(model.unlisted, ['99-extra.md']);
     assert.equal(model.canReorderIndex, true);
     assert.ok(Object.isFrozen(model) && Object.isFrozen(model.items[1].scenes));
@@ -129,6 +130,54 @@ test('book-change: refuses straddling marks, missing titles, unclosed private ma
     let staleErr = null;
     try { BookChange.apply(staleFiles, plan); } catch (err) { staleErr = err; }
     assert.ok(staleErr && staleErr.code === 'book-change-stale', 'expected book-change-stale');
+});
+
+test('book-change: scene excerpt includes printable text and omits private notes and boneyards', () => {
+    const files = {
+        'book.txt': 'Title: T\nAuthor: A\nLanguage: en\n\na.md\n',
+        'a.md': '# Alpha\n\nVisible *text* [[secret note]] /* cut text */ here.\n'
+    };
+    const model = BookChange.binder(files);
+    const excerpt = model.items[0].scenes[0].excerpt;
+    assert.includes(excerpt, 'Visible text');
+    assert.includes(excerpt, 'here.');
+    assert.excludes(excerpt, 'secret note');
+    assert.excludes(excerpt, 'cut text');
+});
+
+test('book-change: findInBook searches ordered chapters only and planReplace is range-checked and undoable', () => {
+    const files = {
+        'book.txt': 'Title: Salt\nAuthor: A. Writer\nLanguage: en\n\n02-b.md\r\n01-a.md\n',
+        '01-a.md': '# Alpha\n\nSalt on the pier, salt in the air.\n',
+        '02-b.md': '# Beta\r\n\r\nSalt on the lantern.\r\n',
+        'unlisted.md': '# Unlisted\n\nSalt unlisted.\n',
+        'research/notes.md': 'Salt research.\n'
+    };
+    const found = BookChange.findInBook(files, 'Salt', { caseSensitive: true });
+    assert.equal(found.total, 2);
+    assert.deepEqual(found.chapters.map((c) => c.path), ['02-b.md', '01-a.md']);
+
+    const insensitive = BookChange.findInBook(files, 'salt', { caseSensitive: false });
+    assert.equal(insensitive.total, 3);
+
+    const reviewed = [];
+    insensitive.chapters.forEach((c) => c.matches.forEach((m) => reviewed.push({
+        path: m.path, start: m.start, end: m.end, expected: m.hit
+    })));
+    const plan = BookChange.planReplace(files, 'salt', 'brine\nline', { matches: reviewed });
+    assert.equal(plan.ok, true);
+    assert.equal(plan.count, 3);
+    const replaced = BookChange.apply(files, plan);
+    assert.includes(replaced['02-b.md'], 'brine\r\nline on the lantern.\r\n');
+    assert.includes(replaced['01-a.md'], 'brine\nline on the pier, brine\nline in the air.\n');
+    assert.equal(replaced['unlisted.md'], files['unlisted.md']);
+    assert.equal(replaced['research/notes.md'], files['research/notes.md']);
+
+    const undone = BookChange.apply(replaced, BookChange.invert(plan));
+    assert.deepEqual(undone, files);
+
+    const stale = Object.assign({}, files, { '01-a.md': files['01-a.md'].replace('Salt', 'Sand') });
+    assert.equal(BookChange.planReplace(stale, 'salt', 'brine', { matches: reviewed }).code, 'replace-range-stale');
 });
 
 test('book-change: pure module stays free of DOM, IndexedDB, Tauri, and Node APIs', () => {

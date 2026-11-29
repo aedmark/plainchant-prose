@@ -563,3 +563,223 @@ and storage and manuscript checks 37/37 in Chrome 158.0.8127.88. Browser checks 
 the old demo, edited legacy source, and starter edits surviving reopening. Restoring the old demo in a temporary
 mutation triggered the startup regression test. EPUBCheck and Ace were unavailable. The packaged Tauri window was
 outside this browser startup check.
+
+## Session 19: 2026-11-28: make Books the main writing workspace
+
+**Changed:** Replaced the Books dialog with a responsive main workspace. Header and background clicks leave chapter
+editing in place. The legacy library remains an explicit entry, and opening a legacy project saves and releases the
+current book first. `P5-08` tracks retirement of the legacy runtime with a recovery or export path (D-028).
+
+**Verified:** `npm test` passed 262/262. Chromium passed the compatibility check 1/1 and storage and manuscript
+checks 37/37. Inspected the sample editor at 1366 × 915 and 390 × 844. A temporary header-click fallback triggered
+the workspace regression test. EPUBCheck and Ace were unavailable. The packaged Tauri window and assistive technology
+remain outside this check.
+
+## Session 20: 2026-11-28: add focus mode to the chapter editor
+
+**Changed:** Focus mode hides the Books header and navigation while the chapter editor keeps its selection, undo
+history, and autosave. The toggle and Escape restore navigation, and Done editing resets the layout (D-029).
+
+**Verified:** `npm test` passed 262/262. Chromium passed the compatibility check 1/1 and storage and manuscript
+checks 38/38 in Chrome 158.0.8127.88, including focus mode at desktop and phone widths, selection preservation,
+Escape, Done editing, and autosave while focused. Suppressing the layout change in a temporary copy made the focus
+test fail. EPUBCheck and Ace were unavailable. The packaged Tauri window and assistive technology remain outside
+this check.
+
+**Next:** Continue P2-01 with Prose colour hints and their visible layout fallback, or native folder relink and
+recovery controls.
+
+## Session 21: 2026-11-28: colour recognized Prose marks in the chapter editor
+
+**Changed:** The Books editor derives delimiter colours from the Prose parser. The layer matches the original
+textarea text and follows its wraps and scrolling. A failed geometry check restores native text and shows a separate
+reason. Colour hints can be switched off or retried (D-030).
+
+**Verified:** `npm test` passed 263/263. Chromium passed the compatibility check 1/1 and storage and manuscript
+checks 39/39 in Chrome 158.0.8127.88. Tested short desktop and scrolling narrow layouts, the induced mismatch
+fallback, manual toggle, and retry. Removing the geometry fallback in a temporary copy made the mismatch test fail.
+EPUBCheck and Ace were unavailable. Packaged Tauri layout and assistive technology remain outside this check.
+
+## Session 22: 2026-11-28: link and inspect desktop book folders
+
+**Changed:** Books uses the Tauri chooser for Link and Relink, checks a selected folder and shows pending recovery,
+and can release its live access. The metadata transaction retains any saved synchronization baseline (D-031).
+
+**Verified:** `npm test` passed 263/263. Chromium 158.0.8127.88 passed the compatibility check 1/1 and storage and
+manuscript checks 40/40. The folder UI scenario uses a mocked Tauri bridge. `CARGO_NET_OFFLINE=true npm run tauri:test`
+passed 16/16 against temporary folders. Overwriting the baseline in a temporary copy made the relink regression
+fail. EPUBCheck and Ace were unavailable. The packaged chooser, its event delivery, and real app folder interaction
+remain unverified.
+
+## Session 23: 2026-11-28: compare the saved working copy and desktop folder
+
+**Changed:** Compare copies reports matches, newline-only changes, content changes, paths present on one side, and
+filename collisions. It uses a saved revision and a fresh scan, keeps recovery or unsaved-edit warnings visible,
+and leaves both copies and the baseline unchanged (D-032).
+
+**Verified:** `npm test` passed 264/264. Chromium 158.0.8127.88 passed the compatibility check 1/1 and storage and
+manuscript checks 41/41. The comparison UI uses a mocked Tauri bridge. `CARGO_NET_OFFLINE=true npm run tauri:test`
+passed 16/16 against temporary folders. Treating newline-only changes as content changes in a temporary copy made
+the browser comparison regression fail. EPUBCheck and Ace were unavailable. The packaged chooser and Web Crypto in
+the packaged app context remain unverified.
+
+## Session 24: 2026-11-28: add live chapter reading preview
+
+**Changed:** P2-02 adds Reading preview in Books. It follows saved chapter selection or live source edits, patches
+changed blocks, follows the workspace theme, and hides in focus mode. The preview asset is in the new offline
+cache version. A narrow browser check caught stale colour-hint geometry and the editor now bounds that layer.
+The maintainer resolved Q-008 with explicit review and per-file choices before writes (D-033).
+
+**Verified:** `npm test` passed 264/264. Chromium 158.0.8127.88 passed the compatibility check 1/1 and storage and
+manuscript checks 43/43, including responsive preview and a fresh offline page. `CARGO_NET_OFFLINE=true npm run tauri:test`
+passed 16/16. The documentation checker and diff whitespace check passed. EPUBCheck and Ace were unavailable.
+Packaged Tauri and manual assistive technology testing remain outside this check.
+
+## Session 25: 2026-11-28: review and apply desktop relink choices
+
+**Changed:** Review relink compares the saved baseline, saved revision, and folder scan. The writer approves the
+baseline and resolves each difference before applying. The sync coordinator holds the editor lock, checks exact
+fingerprints and recovery, preserves prior versions for folder loads, and verifies the final state before journaling
+is finalized. Possible renames, aliases, and incompatible native representations keep the review paused (D-035).
+
+**Verified:** `npm test` passed 265/265. Chromium 158.0.8127.88 passed 1/1 compatibility and 44/44 storage and app
+checks with a mocked Tauri bridge. `CARGO_NET_OFFLINE=true npm run tauri:test` passed 16/16. Documentation and diff
+checks passed. Removing the complete preflight scan comparison in a disposable copy triggered the late unrelated
+file regression. EPUBCheck and Ace were unavailable. The packaged Tauri workflow remains unverified.
+
+## Session 26: 2026-11-28: establish the first desktop sync baseline
+
+**Changed:** Set up sync uses the comparison dialog to verify identical managed file contents with allowance for
+newline differences. Confirming locks the editor, verifies the exact reviewed fingerprints, and stores the folder
+fingerprints in an IndexedDB transaction with revision, recovery, and empty-baseline guards (D-036).
+
+**Verified:** `npm test` passed 265/265. Chromium 158.0.8127.88 passed 1/1 compatibility and 45/45 storage and app
+checks with a mocked Tauri bridge for folder actions. `CARGO_NET_OFFLINE=true npm run tauri:test` passed 16/16.
+Documentation and diff checks passed. A disposable copy without the empty-baseline guard failed the established
+baseline regression. EPUBCheck and Ace were unavailable. The packaged Tauri workflow remains unverified.
+
+## Session 27: 2026-11-28: finish P2-01 chapter editing and folder recovery
+
+**Changed:** The chapter editor adds exact undoable note, boneyard, and scene-break shortcuts (D-038). Desktop
+recovery verifies a saved baseline and journal before restoring files after restart, or finishes an agreeing sync
+after saving its checkpoint (D-037). Relink review accepts a folder deletion with an index check and prior version,
+and can save the reviewed working copy as a separate ZIP (D-039).
+
+**Verified:** `npm test` passed 266/266. Chromium 158.0.8127.88 passed 1/1 compatibility and 47/47 storage and app
+checks. `CARGO_NET_OFFLINE=true npm run tauri:test` passed 18/18 against temporary folders. The release build,
+documentation checker, and diff whitespace check passed. The release app opened the starter chapter, acquired its
+editor lock, rendered Reading preview, and opened the chooser in a private virtual KWin session. Picker selection
+did not complete there. EPUBCheck and Ace were unavailable.
+
+## Session 28: 2026-11-28: build the Books binder and undoable structural moves (P2-03)
+
+**Changed:** Added pure `src/book-change.js` for binder derivation, part/chapter index-splice reordering, within- and
+cross-chapter scene range moves, and exact inversion (`D-040`). Added `ProsePersistence.applyChange` to commit
+structural moves as one prepared, applied, and finalized multi-file IndexedDB intent. Added `src/app/book-binder-ui.js`
+and `#bookBinder` in `app.html` (with `sw.js` updated to `plainchant-prose-v3`), supporting click, `Alt+ArrowUp` /
+`Alt+ArrowDown`, and `Ctrl/Cmd+Z` / `Ctrl/Cmd+Y` undo/redo with live-region announcements.
+
+**Verified:** `npm test` passed 273/273 (including `test/book-change.test.js` and an expected stale-before mutation
+failure). `npm run test:browser` passed 1/1 compatibility and 48/48 storage and app checks in Google Chrome
+158.0.8127.88. `CARGO_NET_OFFLINE=true npm run tauri:test` passed 18/18. `python3 tools/check_docs.py` and
+`git diff --check` passed. EPUBCheck and Ace were unavailable.
+
+## Session 29: 2026-11-28: build the Books corkboard (P2-04)
+
+**Changed:** Added printable-only `sceneExcerpt` to `src/book-change.js` and built `src/app/book-corkboard-ui.js`
+plus `#bookCorkboard` in `app.html` (`sw.js` cache `plainchant-prose-v4`). Cards without a synopsis stay visible
+with `No synopsis` and a plain printable excerpt. Drag-and-drop and `Alt+Arrow` keyboard reordering share
+`commitBookBinderPlan`, `bookBinderUndo`, and `#bookBinderStatus` announcements (`D-041`).
+
+**Verified:** `npm test` passed 274/274 (including an expected excerpt mutation failure). `npm run test:browser` passed
+1/1 compatibility and 49/49 storage and app checks in Google Chrome 158.0.8127.88. `CARGO_NET_OFFLINE=true npm run
+tauri:test` passed 18/18. `python3 tools/check_docs.py` and `git diff --check` passed. EPUBCheck and Ace were
+unavailable.
+
+## Session 30: 2026-11-28: implement whole-book find and replace (P2-05)
+
+**Changed:** Added `BookChange.findInBook` and `BookChange.planReplace` to `src/book-change.js`, built
+`src/app/book-find-ui.js` and `#bookFindPanel` in `app.html` (`sw.js` cache `plainchant-prose-v5`), and added
+derived `<mark class="book-preview-match">` highlights in `src/app/book-preview-ui.js` (`D-042`). Reviewed
+replacements verify exact ranges and commit through `ProsePersistence.applyChange` on the shared undo stack.
+
+**Verified:** `npm test` passed 275/275 (including an expected stale-range mutation failure). `npm run test:browser`
+passed 1/1 compatibility and 50/50 storage and app checks in Google Chrome 158.0.8127.88. `CARGO_NET_OFFLINE=true npm
+run tauri:test` passed 18/18. `python3 tools/check_docs.py` and `git diff --check` passed. EPUBCheck and Ace were
+unavailable.
+
+## Session 31: 2026-11-28: establish performance fixtures and 120,000-word budgets (P2-06)
+
+**Changed:** Added deterministic 60,000-, 120,000-, and 200,000-word fixture generator (`test/perf-fixtures.js`),
+benchmark and budget runner (`test/perf.js`, `npm run test:perf`), and `test/perf-fixtures.test.js`. Recorded
+reference timings and `D-043` 120,000-word budgets in `test/perf.js`, `docs/DECISIONS.md`, and `docs/HANDOFF.md`.
+
+**Verified:** `npm test` passed 276/276 (including an expected word-count mutation failure). `npm run test:perf` passed
+all 10 120,000-word budgets over 7 warm runs on Linux 7.3.6-3-cachyos (Ryzen 9 7900X, Node v22.23.5, Google Chrome
+158.0.8127.88). `npm run test:browser` passed 1/1 and 50/50. `CARGO_NET_OFFLINE=true npm run tauri:test` passed
+18/18. `python3 tools/check_docs.py` and `git diff --check` passed. EPUBCheck and Ace were unavailable.
+
+## Session 32: 2026-11-28: build pure chapter-to-XHTML conversion (P3-01)
+
+**Changed:** Added `src/prose-xhtml.js` (`ProseXhtml.chapterBody`, `ProseXhtml.chapterToXhtml`) converting chapter
+headings, paragraphs, quotes, emphasis, scene breaks, and numbered footnotes to EPUB 3.3 XHTML with strict XML
+escaping, illegal control-character stripping, and omission of private marks (`D-044`). Wired into `app.html`,
+`sw.js` (`plainchant-prose-v6`), `test/run.js`, and `test/structure.test.js`.
+
+**Verified:** `npm test` passed 280/280 (including `test/prose-xhtml.test.js` and an expected escaping mutation
+failure). `npm run test:browser` passed 1/1 and 50/50. `CARGO_NET_OFFLINE=true npm run tauri:test` passed 18/18.
+`python3 tools/check_docs.py` and `git diff --check` passed. EPUBCheck and Ace were unavailable.
+
+## Session 33: 2026-11-28: complete Scribe handoff, EPUBCheck, and Scribe compatibility (P3-02 to P3-06)
+
+**Changed:** Updated `src/prose-xhtml.js` for Scribe-exact `noteref`, `footnote`, and `notes.xhtml` endnote markup
+plus `footnoteDiagnostics` (`P3-02`). Built `src/epub-handoff.js` (`EpubHandoff.buildFiles`, `EpubHandoff.build`)
+for EPUB 3.3 handoffs (`P3-03`), added novel/non-fiction fixtures and malformed EPUBCheck controls (`P3-04`), added
+read-only Scribe `d867df4c` import/re-export compatibility suite `test/scribe-compat.js` (`P3-05`), and built Send
+to Scribe UI (`src/app/book-handoff-ui.js`, `#book-handoff-modal`, `#bookHandoffStatus`, `sw.js` `plainchant-prose-v7`)
+recording IndexedDB handoffs and staleness (`P3-06`, `D-045`).
+
+**Verified:** `npm test` passed 284/284 (default skip) and 292/292 with `EPUBCheck v5.4.0` (including planted
+malformed controls and an expected export-gate mutation failure). `npm run test:scribe` passed both fixtures
+against Scribe `d867df4c` and EPUBCheck v5.4.0. `npm run test:browser` passed 1/1 and 51/51.
+`CARGO_NET_OFFLINE=true npm run tauri:test` passed 18/18. `python3 tools/check_docs.py` and `git diff --check`
+passed. Ace was unavailable.
+
+## Session 34: 2026-11-28: implement printable word counts (P4-01)
+
+**Changed:** Added pure `src/stats.js` (`Stats.WORD_PATTERN`, `countWords`, `countChapter`, `countSelection`,
+`countBook`) counting printable Unicode word runs while excluding notes, boneyards, synopses, scene breaks,
+unlisted chapters, and `research/` (`D-046`). Added `src/app/book-stats-ui.js` and `#bookWordCounts` in `app.html`
+(`sw.js` cache `plainchant-prose-v8`) showing live book, chapter, active scene, and selection counts.
+
+**Verified:** `npm test` passed 289/289 (including `test/stats.test.js` and an expected word-boundary mutation
+failure). `npm run test:browser` passed 1/1 and 52/52. `CARGO_NET_OFFLINE=true npm run tauri:test` passed 18/18.
+`python3 tools/check_docs.py` and `git diff --check` passed. EPUBCheck and Ace were unavailable in default run.
+
+## Session 36: 2026-11-28: implement multi-file book versions and scene-aware compare (P4-03)
+
+**Changed:** Added pure `src/book-versions.js` (`makeRecord`, `due`, `prune`, `diffLines`, `compareChapterScenes`,
+`compareBooks`, `planRestore`) and `src/app/book-versions-ui.js` (`#bookVersionsBtn`, `#book-versions-modal` in
+`app.html`, `sw.js` cache `plainchant-prose-v10`). Manual and `'Before restore (...)'` safety snapshots are never
+pruned; automatic snapshots use tiered retention. Restore previews every affected file, commits through one
+`bookIntents` transaction under the Web Lock, and blocks when a linked folder has pending recovery or newer disk
+changes (`D-048`).
+
+**Verified:** `npm test` passed 297/297 (including `test/book-versions.test.js` and an expected named-snapshot
+retention mutation failure). `npm run test:browser` passed 1/1 and 54/54 (including `verifyBookVersions` and
+`verifyBookVersionDiskGuard`). `CARGO_NET_OFFLINE=true npm run tauri:test` passed 18/18. `python3 tools/check_docs.py`
+and `git diff --check` passed. EPUBCheck and Ace were unavailable in default run.
+
+## Session 35: 2026-11-28: implement book/chapter targets and daily history (P4-02)
+
+**Changed:** Extended `src/stats.js` with pure target normalization (`normalizeTargetRecord`), target updates
+(`updateTargets`), daily net-word accumulation (`recordDailyProgress`, bounded to 730 days), UTC calendar streak
+calculation (`computeStreak`), and summary formatting (`summarizeTargets`). Added `Store.loadTarget` (`src/store.js`),
+`#bookTargetsBtn` and `#book-targets-modal` (`app.html`, `sw.js` `plainchant-prose-v9`), and non-blocking IndexedDB
+load/save handling in `src/app/book-stats-ui.js` documenting that moving only the book folder leaves this history
+behind (`D-047`).
+
+**Verified:** `npm test` passed 292/292 (including `test/stats.test.js` and an expected streak-qualification mutation
+failure). `npm run test:browser` passed 1/1 and 53/53 (including `verifyBookTargets` persistence and failure-isolation
+proof). `CARGO_NET_OFFLINE=true npm run tauri:test` passed 18/18. `python3 tools/check_docs.py` and `git diff --check`
+passed. EPUBCheck and Ace were unavailable in default run.
